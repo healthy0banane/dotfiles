@@ -400,3 +400,6 @@ hl.config({
     cursor = { no_hardware_cursors = 1 },
     render = { direct_scanout = 0 },
 })
+
+-- Claude Code in a terminal, started in ~/dotfiles
+hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("kitty --directory /home/healthy/dotfiles /home/healthy/.local/bin/claude"), { description = "Apps: Claude Code" })
