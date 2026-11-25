@@ -1,0 +1,40 @@
+//@ pragma UseQApplication
+//@ pragma Env QS_NO_RELOAD_POPUP=1
+
+// Coil — a Quickshell desktop shell for Hyprland, run by OpenRC.
+import QtQuick
+import Quickshell
+import qs.services
+import qs.modules
+
+ShellRoot {
+    // per-screen layers
+    Variants {
+        model: Quickshell.screens
+        delegate: Component {
+            Scope {
+                id: screenScope
+                required property var modelData
+                Wallpaper { screen: screenScope.modelData }
+                Bar { screen: screenScope.modelData }
+            }
+        }
+    }
+
+    // single-instance overlays (follow the focused monitor)
+    Launcher {}
+    Hub {}
+    ServicesPanel {}
+    PowerMenu {}
+    WallpaperPicker {}
+    Keybinds {}
+    NotificationPopups {}
+    Osd {}
+
+    Component.onCompleted: {
+        // touch singletons so they start immediately
+        Notifs.count;
+        NightLight.enabled;
+        OpenRC.systemServices;
+    }
+}

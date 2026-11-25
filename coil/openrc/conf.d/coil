@@ -1,0 +1,5 @@
+# Extra arguments passed to quickshell, e.g. "--verbose"
+COIL_ARGS=""
+
+# Icon theme for launcher/tray/notification icons
+COIL_ICON_THEME="breeze-dark"

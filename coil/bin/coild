@@ -1,0 +1,78 @@
+#!/bin/sh
+# coild — front-end for the Coil shell. OpenRC only: everything goes
+# through the OpenRC *user* instance (rc-service --user / rc-update --user).
+set -eu
+
+SVC=coil
+RUNDIR="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR unset (elogind running?)}/coil"
+ENVFILE="$RUNDIR/session.env"
+
+die() { printf 'coild: %s\n' "$*" >&2; exit 1; }
+
+command -v openrc-run >/dev/null 2>&1 || die "OpenRC not found — Coil is OpenRC only."
+
+# Snapshot the compositor session env so supervised services can reach it.
+write_env() {
+	[ -n "${WAYLAND_DISPLAY:-}" ] || die "run this from inside Hyprland (WAYLAND_DISPLAY unset)"
+	mkdir -p "$RUNDIR"
+	umask 077
+	: > "$ENVFILE"
+	for v in WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP \
+	         XDG_SESSION_TYPE XDG_SESSION_ID DBUS_SESSION_BUS_ADDRESS XDG_DATA_DIRS \
+	         QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE XCURSOR_THEME XCURSOR_SIZE LANG; do
+		# NB: never export PATH here — it would hide openrc-run's helpers
+		# (checkpath, ebegin, …) that live in /usr/libexec/rc/bin
+		eval "val=\${$v:-}"
+		[ -n "$val" ] && printf "%s='%s'\n" "$v" "$(printf %s "$val" | sed "s/'/'\\\\''/g")" >> "$ENVFILE"
+	done
+	printf "QT_QPA_PLATFORM='wayland'\n" >> "$ENVFILE"
+	mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/coil"
+}
+
+ipc() { quickshell -c coil ipc call "$@"; }
+
+usage() {
+	cat <<EOF
+usage: coild <command>
+
+  start | stop | restart     control the coil user service
+  status                     service + crashed system services
+  enable | disable           add/remove coil from the user default runlevel
+  reload                     hot-reload the QML
+  log                        follow the shell log
+  env                        refresh the session env snapshot only
+
+  launcher | hub | services | power | walls | keys   toggle a panel
+  nightlight [on|off|auto|toggle]
+  wall <file> | wall next
+  vol up|down|mute
+  dnd | clear                notifications
+EOF
+}
+
+cmd="${1:-help}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+	start)    write_env; rc-service --user "$SVC" start ;;
+	stop)     rc-service --user coil-nightlight stop >/dev/null 2>&1 || true
+	          rc-service --user "$SVC" stop ;;
+	restart)  write_env; rc-service --user "$SVC" restart ;;
+	status)   rc-service --user "$SVC" status || true
+	          rc-service --user coil-nightlight status 2>/dev/null || true
+	          # skip false positives: pidfile unreadable as user but daemon alive
+	          c=$(for s in $(rc-status --crashed 2>/dev/null); do
+	                pgrep -x "$s" >/dev/null || echo "$s"; done)
+	          [ -n "$c" ] && printf '\ncrashed system services:\n%s\n' "$c" ;;
+	enable)   rc-update --user add "$SVC" default ;;
+	disable)  rc-update --user del "$SVC" default ;;
+	reload)   rc-service --user "$SVC" reload ;;
+	log)      exec tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/coil/coil.log" ;;
+	env)      write_env; echo "wrote $ENVFILE" ;;
+	launcher|hub|services|power|walls|keys) ipc panel toggle "$cmd" ;;
+	nightlight) ipc nightlight "${1:-toggle}" ;;
+	wall)     [ "${1:-}" = next ] && ipc wallpaper next || ipc wallpaper set "$(realpath "${1:?file}")" ;;
+	vol)      ipc audio "${1:-mute}" ;;
+	dnd)      ipc notifs dnd ;;
+	clear)    ipc notifs clear ;;
+	help|-h|--help) usage ;;
+	*)        usage; exit 1 ;;
+esac

@@ -1,0 +1,2 @@
+# Colour temperature in Kelvin used when the night light is on.
+COIL_NIGHT_TEMP=4200

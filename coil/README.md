@@ -1,0 +1,40 @@
+# Coil
+
+A Quickshell desktop shell for **Hyprland on Gentoo + OpenRC**. It takes
+inspiration from ilyamiro's Serpantinum, but it is OpenRC-only and uses its
+own design and code.
+
+| | Serpantinum | Coil |
+|---|---|---|
+| init | multi-distro / systemd | **OpenRC only** (user services, `rc-service --user`) |
+| launch | `serpantinumd` | `coild` → `~/.config/rc/init.d/coil` under `supervise-daemon` (auto-respawn) |
+| blue light | serpantinum-gamma daemon | `coil-nightlight` OpenRC user service (hyprsunset), scheduled from the shell |
+| extra | audio DSP engine | **OpenRC service manager panel**: user + system services, crashed-service alerts in the bar, start/stop/restart (system via polkit) |
+| look | — | "Viper" palette: moss-black, jade, venom amber. The bar is a set of islands strung on a glowing spine, and workspaces are coil segments with a snake "head" |
+
+## Features
+- **Bar**: launcher button, coil workspaces, an OpenRC indicator (turns red when a service has crashed), media, clock, tray, DND, night light, network, volume, battery, and power
+- **Launcher** (`SUPER+R`): fuzzy app search, `>cmd` runs a shell command, `=1+2` is a calculator, `rc` opens the services panel
+- **Hub** (`SUPER+A`): quick tiles, volume, MPRIS media card, notification history
+- **Services** (`SUPER+O`): OpenRC panel
+- **Notifications**: built-in daemon that replaces mako
+- **Wallpaper**: drawn by Coil itself with a crossfade. Pick one with `SUPER+W`; it reads `~/Pictures/Wallpapers`
+- **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind). Reboot and shutdown need a second press to confirm
+- **Volume OSD**
+
+## Install
+```sh
+sudo emerge -av gui-apps/quickshell gui-apps/hyprsunset   # ::guru
+./install.sh
+```
+Then add `require("coil")` to `~/.config/hypr/hyprland.lua`, and remove
+mako, waybar and swaybg from your `hyprland.start` block.
+
+## Commands
+```
+coild start|stop|restart|status|log|reload
+coild enable                      # rc-update --user add coil default
+coild launcher|hub|services|walls|power
+coild nightlight on|off|auto
+coild wall next | coild wall ~/Pictures/x.png
+```
