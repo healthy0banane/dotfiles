@@ -10,6 +10,7 @@ artist), so the title is normalised before searching. For slowed / sped-up
 edits the synced timestamps are stretched by (track length / original length).
 Results are cached in ~/.cache/coil/lyrics/.
 """
+import difflib
 import hashlib
 import json
 import os
@@ -26,6 +27,11 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 SLOW = re.compile(r"\b(slowed|slow(ed)?\s*\+|daycore|chopped)\b", re.I)
 FAST = re.compile(r"\b(sped\s*up|speed\s*up|nightcore|spedup)\b", re.I)
 NOISE = re.compile(r"\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|live|remaster(ed)?|mv|music video)\b", re.I)
+# edit tags that SoundCloud uploaders put outside brackets too
+EDIT = re.compile(r"\b(slowed|reverb|sped\s*up|speed\s*up|nightcore|daycore|bass\s*boost(ed)?|8d|"
+                  r"tiktok|version|edit|remix|extended|clean|explicit|prod\.?\s*\w+)\b", re.I)
+# version markers dropped on the second try ("ФРУКТОВЫЙ 2.0" → "ФРУКТОВЫЙ")
+VERSION = re.compile(r"\s+(\d+(\.\d+)?|v\d+|pt\.?\s*\d+|part\s*\d+)$", re.I)
 
 
 def norm(s):
@@ -35,19 +41,40 @@ def norm(s):
 
 
 def clean(s):
+    s = norm(s)
     s = re.sub(r"[\(\[\{【].*?[\)\]\}】]", " ", s)          # (slowed + reverb), [lyrics]
     s = re.sub(r"\s(ft|feat)\.?\s.*$", " ", s, flags=re.I)  # featured artists
     s = re.sub(r"[|•·~]+.*$", " ", s)                       # "song | tiktok version"
-    s = re.sub(r"[^\w\s'&-]", " ", s)
+    s = EDIT.sub(" ", s)
+    s = re.sub(r"[^\w\s'&.-]", " ", s)                      # keeps every script (Cyrillic, …)
+    s = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", s)                # dots, except in "2.0"
+    s = re.sub(r"\s+-\s*$|^\s*-\s+", " ", s)
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
-def words(s):
-    return set(re.findall(r"\w+", clean(s)))
+def simple(s):
+    """letters and digits only, for comparing names"""
+    return re.sub(r"[\W_]+", "", clean(s))
 
 
-def search(q):
-    url = API + "?" + urllib.parse.urlencode({"q": q})
+def similar(a, b):
+    a, b = simple(a), simple(b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def artist_match(want, have):
+    """want may be "a, b & c"; have is lrclib's artistName"""
+    parts = [p for p in re.split(r",|&|\bx\b|\band\b|\bfeat\.?|\bft\.?", have, flags=re.I) if p.strip()] or [have]
+    wants = [p for p in re.split(r",|&|\bx\b|\band\b", want, flags=re.I) if p.strip()] or [want]
+    return max(similar(w, h) for w in wants for h in parts + [have])
+
+
+def request(params):
+    url = API + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
@@ -64,31 +91,84 @@ def parse_lrc(text, scale):
     return lines
 
 
-def pick(results, want, length, hint):
-    best, best_score = None, -1e9
-    for r in results:
-        if not (r.get("syncedLyrics") or r.get("plainLyrics")) or r.get("instrumental"):
+def length_fits(length, d, hint):
+    if not (d and length):
+        return None
+    ratio = length / d
+    if hint == "slow":
+        return 1.03 < ratio < 1.6
+    if hint == "fast":
+        return 0.6 < ratio < 0.97
+    return abs(length - d) <= 4
+
+
+def score(r, artist, title, length, hint, strict):
+    """None if r isn't this song; otherwise higher is better.
+    strict: the artist came from "artist - song" in the title, so it must match"""
+    if not (r.get("syncedLyrics") or r.get("plainLyrics")) or r.get("instrumental"):
+        return None
+    t_sim = similar(r.get("trackName", ""), title)
+    if t_sim < 0.85:
+        return None
+    a_sim = artist_match(artist, r.get("artistName", "")) if artist else 0.0
+    fits = length_fits(length, float(r.get("duration") or 0), hint)
+    if a_sim < 0.75 and strict:
+        return None
+    if a_sim < 0.75:
+        # artist unknown or different (uploader name, typo'd channel …): only an
+        # exact title whose length also fits, and not a one-word generic title
+        if t_sim < 1 or fits is not True or len(simple(title)) < 4:
+            return None
+    sc = t_sim * 10 + a_sim * 8
+    if r.get("syncedLyrics"):
+        sc += 4
+    if NOISE.search(r.get("trackName", "")) or NOISE.search(r.get("albumName", "") or ""):
+        sc -= 3                                   # prefer the plain studio recording
+    if fits is True:
+        sc += 3
+    elif fits is False:
+        sc -= 4
+    return sc
+
+
+def candidates(artist, title):
+    """(artist, title, strict) guesses from SoundCloud's uploader + title"""
+    t = clean(title)
+    out = []
+    if " - " in t:                                # "artist - song", sometimes "song - artist"
+        a, b = [x.strip() for x in t.split(" - ", 1)]
+        out += [(a, b, True), (b, a, True)]
+    out.append((clean(artist), t, False))         # the uploader is often not the artist
+    seen, uniq = set(), []
+    for a, b, st in out:
+        if b and (a, b) not in seen:
+            seen.add((a, b))
+            uniq.append((a, b, st))
+    return uniq
+
+
+def find(artist, title, length, hint):
+    tries = []
+    for a, t, st in candidates(artist, title):
+        tries.append((a, t, st, {"track_name": t, "artist_name": a}))
+        tries.append((a, t, st, {"q": f"{t} {a}"}))
+        short = VERSION.sub("", t)
+        if short != t and short:
+            tries.append((a, short, st, {"track_name": short, "artist_name": a}))
+    for a, t, st in candidates(artist, title):
+        tries.append((a, t, st, {"track_name": t}))   # artist unknown: strict checks in score()
+    best, best_sc, seen = None, None, set()
+    for a, t, st, params in tries:
+        key = json.dumps(params, sort_keys=True)
+        if key in seen:
             continue
-        have = words(r.get("trackName", "") + " " + r.get("artistName", ""))
-        overlap = len(want & have) / max(1, len(want))
-        if overlap < 0.5:
-            continue
-        score = overlap * 10
-        if r.get("syncedLyrics"):
-            score += 4
-        if NOISE.search(r.get("trackName", "")) or NOISE.search(r.get("albumName", "") or ""):
-            score -= 3                       # prefer the plain studio recording
-        d = float(r.get("duration") or 0)
-        if d and length:
-            ratio = length / d
-            if hint == "slow":
-                score += 2 if 1.03 < ratio < 1.6 else -4
-            elif hint == "fast":
-                score += 2 if 0.6 < ratio < 0.97 else -4
-            else:
-                score -= min(abs(length - d), 30) / 5
-        if score > best_score:
-            best, best_score = r, score
+        seen.add(key)
+        for r in request(params):
+            sc = score(r, a, t, length, hint, st)
+            if sc is not None and (best_sc is None or sc > best_sc):
+                best, best_sc = r, sc
+        if best is not None and best_sc >= 20:   # title + artist matched: good enough
+            break
     return best
 
 
@@ -98,7 +178,7 @@ def main():
         sys.exit(2)
     artist, title, length = norm(sys.argv[1]), norm(sys.argv[2]), float(sys.argv[3] or 0)
 
-    key = hashlib.sha1(f"{artist}\n{title}\n{round(length)}".encode()).hexdigest()
+    key = hashlib.sha1(f"v2\n{artist}\n{title}\n{round(length)}".encode()).hexdigest()
     cache_file = os.path.join(CACHE, key + ".json")
     if os.path.exists(cache_file):
         with open(cache_file) as f:
@@ -106,42 +186,30 @@ def main():
         return
 
     hint = "slow" if SLOW.search(title) else "fast" if FAST.search(title) else ""
-    t = clean(title)
-    queries = []
-    if " - " in t:                            # "a - b": either order works for lrclib's q=
-        queries.append(t.replace(" - ", " "))
-    else:
-        queries.append(f"{t} {clean(artist)}")
-        queries.append(t)
-
-    out = {"found": False, "artist": artist, "title": title, "synced": False, "scale": 1.0, "lines": []}
-    for q in queries:
-        try:
-            results = search(q)
-        except Exception as e:  # offline, rate limited, …
-            out["error"] = str(e)
-            print(json.dumps(out))
-            return                            # don't cache failures
-        want = words(q)
-        r = pick(results, want, length, hint)
-        if not r:
-            continue
+    out = {"found": False, "query": [artist, title], "artist": artist, "title": title,
+           "synced": False, "scale": 1.0, "lines": []}
+    try:
+        r = find(artist, title, length, hint)
+    except Exception as e:  # offline, rate limited, …
+        out["error"] = str(e)
+        print(json.dumps(out))
+        return                                    # don't cache failures
+    if r:
         d = float(r.get("duration") or 0)
         scale = 1.0
-        if r.get("syncedLyrics") and d and length and abs(length / d - 1) > 0.02 and 0.6 < length / d < 1.6:
-            scale = round(length / d, 4)
+        if hint and r.get("syncedLyrics") and d and length and 0.6 < length / d < 1.6:
+            scale = round(length / d, 4)          # slowed / sped-up edit: stretch the timestamps
         out.update(found=True, artist=r.get("artistName", ""), title=r.get("trackName", ""), scale=scale)
         if r.get("syncedLyrics"):
             out["synced"] = True
             out["lines"] = parse_lrc(r["syncedLyrics"], scale)
         else:
             out["lines"] = [{"t": -1, "text": l} for l in r["plainLyrics"].splitlines()]
-        break
 
     os.makedirs(CACHE, exist_ok=True)
     with open(cache_file, "w") as f:
-        json.dump(out, f)
-    print(json.dumps(out))
+        json.dump(out, f, ensure_ascii=False)
+    print(json.dumps(out, ensure_ascii=False))
 
 
 if __name__ == "__main__":

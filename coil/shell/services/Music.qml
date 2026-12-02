@@ -57,6 +57,7 @@ Singleton {
     readonly property string trackKey: artist + "\n" + title
     onTrackKeyChanged: if (wantLyrics) fetchLyrics()
     onWantLyricsChanged: if (wantLyrics && lyricsKey !== trackKey) fetchLyrics()
+    Component.onCompleted: if (wantLyrics) fetchLyrics()     // after a shell reload
 
     function fetchLyrics() {
         lyricsKey = trackKey;
@@ -105,5 +106,10 @@ Singleton {
             else if (name === "lyrics") root.lyricsOpen = true;
         }
         function close(): void { root.diskOpen = false; root.eqOpen = false; root.lyricsOpen = false; }
+        function relyrics(): void { root.fetchLyrics(); }
+        function lyricsInfo(): string {
+            return JSON.stringify({ state: root.lyricsState, synced: root.lyricsSynced, lines: root.lyrics.length,
+                                    line: root.lyricIndex >= 0 ? root.lyrics[root.lyricIndex].text : "" });
+        }
     }
 }
