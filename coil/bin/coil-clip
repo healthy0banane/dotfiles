@@ -1,0 +1,69 @@
+#!/bin/sh
+# coil-clip — clipboard history for Coil (SUPER+SHIFT+V).
+#
+#   coil-clip watch          keep recording the clipboard (run by the shell)
+#   coil-clip store          save the current clipboard (called by wl-paste --watch)
+#   coil-clip list           JSON of saved entries, newest first
+#   coil-clip copy FILE      put an entry back on the clipboard
+#   coil-clip delete FILE    forget one entry
+#   coil-clip clear          forget everything
+#
+# Entries live in ~/.local/share/coil/clips (text as .txt, images as .png),
+# at most 80. Anything a password manager marks as secret is never saved.
+set -eu
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/coil/clips"
+MAX=80
+mkdir -p "$DIR"; chmod 700 "$DIR"
+
+case "${1:-}" in
+watch)
+	exec wl-paste --watch "$0" store ;;
+store)
+	cat >/dev/null                                  # we read the clipboard ourselves, by type
+	types="$(wl-paste --list-types 2>/dev/null || true)"
+	[ -n "$types" ] || exit 0
+	printf '%s\n' "$types" | grep -qiE 'x-kde-passwordManagerHint|password' && exit 0
+	tmp="$(mktemp "$DIR/.new.XXXXXX")"
+	if printf '%s\n' "$types" | grep -qx 'image/png'; then
+		ext=png; wl-paste --type image/png > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+	elif printf '%s\n' "$types" | grep -qE '^(text/plain|UTF8_STRING|STRING|TEXT)'; then
+		ext=txt; wl-paste --no-newline > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+	else
+		rm -f "$tmp"; exit 0
+	fi
+	[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
+	# skip whitespace-only text
+	[ $ext = png ] || [ -n "$(tr -d ' \t\n\r' < "$tmp" | head -c 1)" ] || { rm -f "$tmp"; exit 0; }
+	h="$(sha1sum < "$tmp" | cut -c1-12)"
+	rm -f "$DIR"/*-"$h".*                           # same thing copied again: move it to the top
+	mv "$tmp" "$DIR/$(date +%s%N | cut -c1-13)-$h.$ext"
+	# keep the newest $MAX
+	ls -1t "$DIR" | tail -n +$((MAX + 1)) | while read -r f; do rm -f "$DIR/$f"; done
+	;;
+list)
+	ls -1t "$DIR" 2>/dev/null | python3 -I -c '
+import json, os, sys
+d = sys.argv[1]
+out = []
+for f in sys.stdin.read().split():
+    p = os.path.join(d, f)
+    kind = "image" if f.endswith(".png") else "text"
+    text = ""
+    if kind == "text":
+        with open(p, "rb") as fh:
+            text = fh.read(600).decode("utf-8", "replace")
+    out.append({"file": p, "kind": kind, "text": text, "time": int(f.split("-")[0]) // 1000})
+print(json.dumps(out))
+' "$DIR" ;;
+copy)
+	f="${2:?usage: coil-clip copy FILE}"
+	case "$f" in "$DIR"/*) ;; *) echo "not a clip: $f" >&2; exit 2 ;; esac
+	case "$f" in *.png) wl-copy --type image/png < "$f" ;; *) wl-copy < "$f" ;; esac ;;
+delete)
+	f="${2:?usage: coil-clip delete FILE}"
+	case "$f" in "$DIR"/*) rm -f "$f" ;; *) exit 2 ;; esac ;;
+clear)
+	rm -f "$DIR"/* ;;
+*)
+	sed -n '2,13p' "$0"; exit 2 ;;
+esac

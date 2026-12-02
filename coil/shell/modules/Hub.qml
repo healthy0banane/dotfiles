@@ -86,6 +86,9 @@ Overlay {
             }
         }
 
+        // days of music, GitHub style
+        ListeningGraph { Layout.fillWidth: true }
+
         // effects (Fx): click to switch each on / off
         Txt { text: "Effects"; font.bold: true; color: Theme.subtext; font.pixelSize: Theme.fontSize - 2 }
         Flow {

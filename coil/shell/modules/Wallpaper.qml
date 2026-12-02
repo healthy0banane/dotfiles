@@ -57,7 +57,20 @@ PanelWindow {
     // and graded by the time of day
     Item {
         id: scene
-        anchors.fill: parent
+        width: parent.width
+        height: parent.height
+        // parallax: drift a little away from the mouse (Fx.parallax)
+        readonly property bool here: Fx.parallax && root.screen
+            && Cursor.x >= root.screen.x && Cursor.x < root.screen.x + root.screen.width
+            && Cursor.y >= root.screen.y && Cursor.y < root.screen.y + root.screen.height
+        readonly property real rx: here ? (Cursor.x - root.screen.x) / root.screen.width - 0.5 : 0
+        readonly property real ry: here ? (Cursor.y - root.screen.y) / root.screen.height - 0.5 : 0
+        scale: Fx.parallax ? 1.035 : 1
+        x: -rx * width * 0.025
+        y: -ry * height * 0.025
+        Behavior on x { SmoothedAnimation { velocity: 40 } }
+        Behavior on y { SmoothedAnimation { velocity: 40 } }
+        Behavior on scale { NumberAnimation { duration: 600 } }
         layer.enabled: Theme.wallTint > 0.001 || Daylight.active
         layer.effect: WallTint {}
 

@@ -1,0 +1,48 @@
+#!/bin/sh
+# coil-record — record the screen to MP4 + GIF (SUPER+ALT+R).
+#
+#   coil-record start    pick an area with the mouse (Esc = whole screen under
+#                        the mouse), record until `coil-record stop`, then make
+#                        a GIF too. Prints its progress for the shell:
+#                          recording / converting / done MP4 GIF / cancelled / error TEXT
+#   coil-record stop     finish the running recording
+#
+# Saves to ~/Videos/coil/ (rec-DATE.mp4 and rec-DATE.gif, 15 fps, ≤ 960 px wide).
+set -u
+OUT="${COIL_RECORDINGS:-$HOME/Videos/coil}"
+RUN="${XDG_RUNTIME_DIR:-/tmp}/coil"; mkdir -p "$RUN" "$OUT"
+PID="$RUN/record.pid"
+
+case "${1:-}" in
+stop)
+	[ -f "$PID" ] && kill -INT "$(cat "$PID")" 2>/dev/null; exit 0 ;;
+start) ;;
+*) sed -n '2,11p' "$0"; exit 2 ;;
+esac
+
+command -v wf-recorder >/dev/null || { echo "error wf-recorder is not installed"; exit 1; }
+[ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && { echo "error already recording"; exit 1; }
+
+geo="$(slurp -d -b '#00000066' -c '#ffffffcc' -w 2 2>/dev/null)" || geo=""
+if [ -z "$geo" ]; then
+	# Esc: the monitor the mouse is on
+	mon="$(hyprctl monitors -j | jq -r '.[] | select(.focused) | .name')"
+	[ -n "$mon" ] || { echo cancelled; exit 0; }
+	set -- -o "$mon"
+else
+	set -- -g "$geo"
+fi
+
+name="rec-$(date +%Y%m%d-%H%M%S)"
+mp4="$OUT/$name.mp4"; gif="$OUT/$name.gif"
+wf-recorder "$@" -c libx264 -p preset=veryfast -p crf=20 -f "$mp4" >/dev/null 2>&1 &
+echo $! > "$PID"
+echo recording
+wait $! 2>/dev/null
+rm -f "$PID"
+[ -s "$mp4" ] || { echo "error nothing was recorded"; exit 1; }
+
+echo converting
+ffmpeg -loglevel error -y -i "$mp4" -vf "fps=15,scale='min(960,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" "$gif" \
+	|| { echo "done $mp4 -"; exit 0; }
+echo "done $mp4 $gif"

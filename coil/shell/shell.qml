@@ -28,6 +28,10 @@ ShellRoot {
     PowerMenu {}
     WallpaperPicker {}
     Keybinds {}
+    Peek {}
+    ClipboardPanel {}
+    Pet {}
+    Intro {}
     NotificationPopups {}
     Osd {}
     Lock {}
@@ -46,6 +50,9 @@ ShellRoot {
         Eq.enabled;   // restores the equalizer if it was on
         MusicPalette.accent;   // keeps cava in the wallpaper colours
         Fx.pulse;              // music effects (visualizer, pulsing borders, …)
+        Clipboard.entries;     // starts the clipboard watcher
+        Listening.streak;
+        Startup.revealed;      // login intro (once per session)
         Daylight.dim;
     }
 }

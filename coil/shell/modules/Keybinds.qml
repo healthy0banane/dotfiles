@@ -453,7 +453,7 @@ Overlay {
                             PropertyAction { target: row; property: "opacity"; value: 0 }
                             PropertyAction { target: tx; property: "x"; value: 14 }
                             SequentialAnimation {
-                                PauseAnimation { duration: row.index * 14 }
+                                PauseAnimation { duration: Math.max(0, row.index) * 14 }
                                 ParallelAnimation {
                                     NumberAnimation { target: row; property: "opacity"; to: 1; duration: 260; easing.type: Easing.OutCubic }
                                     NumberAnimation { target: tx; property: "x"; to: 0; duration: 340; easing.type: Easing.OutCubic }

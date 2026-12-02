@@ -21,6 +21,9 @@ PanelWindow {
 
     // ── left ──────────────────────────────────────────────
     Row {
+        opacity: Startup.revealed ? 1 : 0
+        transform: Translate { y: Startup.revealed ? 0 : -Theme.barHeight; Behavior on y { NumberAnimation { duration: 650; easing.type: Easing.OutBack } } }
+        Behavior on opacity { NumberAnimation { duration: 650 } }
         anchors.left: parent.left
         anchors.leftMargin: 8
         anchors.verticalCenter: parent.verticalCenter
@@ -51,8 +54,35 @@ PanelWindow {
 
     // ── center ────────────────────────────────────────────
     Row {
+        opacity: Startup.revealed ? 1 : 0
+        transform: Translate { y: Startup.revealed ? 0 : -Theme.barHeight; Behavior on y { NumberAnimation { duration: 850; easing.type: Easing.OutBack } } }
+        Behavior on opacity { NumberAnimation { duration: 850 } }
         anchors.centerIn: parent
         spacing: Theme.gap
+
+        // recording (SUPER+ALT+R): click to stop
+        Island {
+            visible: Recorder.state === "recording" || Recorder.state === "converting"
+            padding: 8
+            border.color: Qt.alpha(Theme.danger, 0.6)
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 10; height: 10; radius: 5
+                color: Theme.danger
+                SequentialAnimation on opacity {
+                    running: Recorder.state === "recording"
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.25; duration: 600 }
+                    NumberAnimation { to: 1; duration: 600 }
+                }
+            }
+            Chip {
+                label: Recorder.state === "converting" ? "making GIF…"
+                     : Math.floor(Recorder.seconds / 60) + ":" + ("0" + Recorder.seconds % 60).slice(-2)
+                tint: Theme.danger
+                onClicked: Recorder.toggle()
+            }
+        }
 
         Island {
             visible: bar.player !== null && bar.player.trackTitle !== ""
@@ -90,6 +120,9 @@ PanelWindow {
 
     // ── right ─────────────────────────────────────────────
     Row {
+        opacity: Startup.revealed ? 1 : 0
+        transform: Translate { y: Startup.revealed ? 0 : -Theme.barHeight; Behavior on y { NumberAnimation { duration: 1050; easing.type: Easing.OutBack } } }
+        Behavior on opacity { NumberAnimation { duration: 1050 } }
         anchors.right: parent.right
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
