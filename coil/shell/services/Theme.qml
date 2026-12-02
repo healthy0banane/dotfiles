@@ -2,25 +2,25 @@ pragma Singleton
 import QtQuick
 import Quickshell
 
-// "Viper" palette — deep moss-black with jade + venom-amber accents.
+// Monochrome palette — black, greys and white.
 Singleton {
-    readonly property color base:      "#0d1210"
-    readonly property color mantle:    "#121a17"
-    readonly property color surface:   "#1a2420"
-    readonly property color overlay:   "#25332d"
-    readonly property color border:    "#2f4239"
-    readonly property color text:      "#dfe9e2"
-    readonly property color subtext:   "#8fa69a"
-    readonly property color muted:     "#5b7065"
+    readonly property color base:      "#0a0a0a"
+    readonly property color mantle:    "#111111"
+    readonly property color surface:   "#1a1a1a"
+    readonly property color overlay:   "#262626"
+    readonly property color border:    "#333333"
+    readonly property color text:      "#eeeeee"
+    readonly property color subtext:   "#a0a0a0"
+    readonly property color muted:     "#666666"
 
-    readonly property color accent:    "#4fd6a0"   // jade
-    readonly property color accent2:   "#e0b45c"   // venom amber
+    readonly property color accent:    "#ffffff"
+    readonly property color accent2:   "#bbbbbb"
     readonly property color danger:    "#ef6f6c"
-    readonly property color warn:      "#e8a14f"
-    readonly property color ok:        "#7fd88f"
-    readonly property color info:      "#6fb7e8"
+    readonly property color warn:      "#cccccc"
+    readonly property color ok:        "#dddddd"
+    readonly property color info:      "#cccccc"
 
-    readonly property color glass:     Qt.rgba(0.05, 0.07, 0.065, 0.82)
+    readonly property color glass:     Qt.rgba(0, 0, 0, 0.85)
 
     readonly property string font:     "JetBrains Mono"
     readonly property string symbols:  "Noto Sans Symbols 2"

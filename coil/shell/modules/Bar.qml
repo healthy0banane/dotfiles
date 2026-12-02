@@ -8,7 +8,7 @@ import Quickshell.Services.UPower
 import qs.services
 import qs.components
 
-// Floating bar: islands ("scales") threaded on a thin glowing spine.
+// Floating bar: islands ("scales") along the top edge.
 PanelWindow {
     id: bar
     anchors { top: true; left: true; right: true }
@@ -18,23 +18,6 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Top
 
     readonly property var player: Mpris.players.values.find(p => p.isPlaying) ?? Mpris.players.values[0] ?? null
-
-    // the spine
-    Rectangle {
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.left: parent.left; anchors.right: parent.right
-        anchors.leftMargin: 24; anchors.rightMargin: 24
-        height: 2
-        radius: 1
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 0.15; color: Qt.alpha(Theme.accent, 0.45) }
-            GradientStop { position: 0.5; color: Qt.alpha(Theme.accent2, 0.35) }
-            GradientStop { position: 0.85; color: Qt.alpha(Theme.accent, 0.45) }
-            GradientStop { position: 1.0; color: "transparent" }
-        }
-    }
 
     // ── left ──────────────────────────────────────────────
     Row {
@@ -182,7 +165,7 @@ PanelWindow {
             padding: 6
             Chip {
                 glyph: "⏻"
-                tint: Theme.danger
+                tint: Theme.text
                 active: Panels.open === "power"
                 onClicked: Panels.toggle("power")
             }
