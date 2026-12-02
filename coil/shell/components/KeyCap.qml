@@ -1,7 +1,8 @@
 import QtQuick
 import qs.services
 
-// A 3D-ish keyboard key.
+// A small keyboard key for the shortcut list. Modifiers are drawn quieter
+// than the key they modify; `lit` glows it in `tint`.
 Item {
     id: root
     property string label: ""
@@ -9,33 +10,37 @@ Item {
     property bool lit: false
 
     readonly property bool isMod: ["SUPER", "CTRL", "ALT", "SHIFT"].includes(label)
-    implicitWidth: Math.max(26, t.implicitWidth + 14)
-    implicitHeight: 26
+    readonly property string shown: ({ SUPER: "◆ Super", CTRL: "Ctrl", ALT: "Alt", SHIFT: "Shift" })[label] ?? label
+    implicitWidth: Math.max(24, t.implicitWidth + 14)
+    implicitHeight: 24
 
-    // key "depth"
     Rectangle {
         anchors.fill: parent
-        anchors.topMargin: 3
-        radius: 6
-        color: root.lit ? Qt.darker(root.tint, 2.2) : Theme.base
-    }
-    // key face
-    Rectangle {
-        anchors.fill: parent
-        anchors.bottomMargin: 3
-        radius: 6
-        color: root.lit ? Qt.alpha(root.tint, 0.22) : Theme.overlay
+        radius: 7
+        color: root.lit ? Qt.alpha(root.tint, root.isMod ? 0.16 : 0.26)
+                        : root.isMod ? "transparent" : Theme.surface
         border.width: 1
-        border.color: root.lit ? root.tint : Theme.border
+        border.color: root.lit ? Qt.alpha(root.tint, 0.8) : root.isMod ? Theme.border : Theme.overlay
         Behavior on color { ColorAnimation { duration: Theme.animFast } }
+        Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-        Txt {
-            id: t
-            anchors.centerIn: parent
-            text: root.label === "SUPER" ? "◆ SUPER" : root.label
-            font.pixelSize: root.isMod ? 10 : 12
-            font.bold: true
-            color: root.lit ? root.tint : (root.isMod ? Theme.subtext : Theme.text)
+        // key "lip" along the bottom
+        Rectangle {
+            visible: !root.isMod
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
+            height: 2
+            radius: 1
+            color: root.lit ? Qt.alpha(root.tint, 0.6) : Qt.alpha(Theme.text, 0.06)
         }
+    }
+    Txt {
+        id: t
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: root.isMod ? 0 : -1
+        text: root.shown
+        font.pixelSize: root.isMod ? 10 : 12
+        font.bold: !root.isMod
+        color: root.lit ? root.tint : root.isMod ? Theme.subtext : Theme.text
+        Behavior on color { ColorAnimation { duration: Theme.animFast } }
     }
 }

@@ -21,6 +21,7 @@ own design and code.
 - **Wallpaper**: drawn by Coil itself with a crossfade. Pick one with `SUPER+W`; it reads `~/Pictures/Wallpapers`
 - **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind). Reboot and shutdown need a second press to confirm
 - **Volume OSD**
+- **Shortcut sheet** (`SUPER+/` or `SUPER+F1`): live from Hyprland. A category sidebar follows the section you're scrolled to, keys for the same action merge into one row, and you can type to search. A keyboard map lights up a shortcut's keys when you hover it; click a key to list only the shortcuts that use it
 - **Music** (SoundCloud or any MPRIS player):
   - spinning cover disc (`SUPER+ALT+D`), EQ (double-click the disc), lyrics (`SUPER+ALT+L`)
   - **song colours** (`SUPER+ALT+T`): while music plays, the whole theme (bar, borders, kitty, Wofi, cava) follows the cover art, then fades back to the wallpaper. Black-and-white wallpapers get recoloured with the song too (a gradient map, `shell/shaders/tint.frag`)
