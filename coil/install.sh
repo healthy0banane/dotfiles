@@ -41,12 +41,15 @@ link "$HERE/shell"                        "$CFG/quickshell/coil"
 link "$HERE/openrc/init.d/coil"           "$CFG/rc/init.d/coil"
 link "$HERE/openrc/init.d/coil-nightlight" "$CFG/rc/init.d/coil-nightlight"
 link "$HERE/bin/coild"                    "$BIN/coild"
+link "$HERE/bin/coil-eq"                  "$BIN/coil-eq"
+link "$HERE/bin/coil-lyrics"              "$BIN/coil-lyrics"
+link "$HERE/bin/coil-cava-theme"          "$BIN/coil-cava-theme"
 link "$HERE/hypr/coil.lua"                "$CFG/hypr/coil.lua"
 # conf.d is user-tunable: copy once, never overwrite
 for f in coil coil-nightlight; do
 	[ -e "$CFG/rc/conf.d/$f" ] || { cp "$HERE/openrc/conf.d/$f" "$CFG/rc/conf.d/$f"; say "created rc/conf.d/$f"; }
 done
-chmod +x "$HERE/openrc/init.d/"* "$HERE/bin/coild"
+chmod +x "$HERE/openrc/init.d/"* "$HERE/bin/"*
 
 case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not in PATH — add it in ~/.bash_profile";; esac
 

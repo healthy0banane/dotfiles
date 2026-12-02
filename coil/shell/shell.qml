@@ -31,10 +31,17 @@ ShellRoot {
     NotificationPopups {}
     Osd {}
 
+    // music windows (SUPER+ALT+D, or `coild disk`)
+    LazyLoader { active: Music.diskOpen;   MusicDisk {} }
+    LazyLoader { active: Music.eqOpen;     MusicEq {} }
+    LazyLoader { active: Music.lyricsOpen; MusicLyrics {} }
+
     Component.onCompleted: {
         // touch singletons so they start immediately
         Notifs.count;
         NightLight.enabled;
         OpenRC.systemServices;
+        Eq.enabled;   // restores the equalizer if it was on
+        MusicPalette.accent;   // keeps cava in the wallpaper colours
     }
 }

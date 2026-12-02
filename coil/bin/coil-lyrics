@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""coil-lyrics — find lyrics for the playing track on lrclib.net.
+
+usage: coil-lyrics ARTIST TITLE LENGTH_SECONDS
+
+Prints JSON: {"found", "artist", "title", "synced", "scale", "lines": [{"t", "text"}]}
+
+SoundCloud titles are messy ("𝘦𝘷𝘦𝘳𝘭𝘰𝘯𝘨 - 𝘧𝘰𝘰 𝘧𝘪𝘨𝘩𝘵𝘦𝘳𝘴 ( 𝘴𝘭𝘰𝘸𝘦𝘥 + 𝘳𝘦𝘷𝘦𝘳𝘣 )", uploader as
+artist), so the title is normalised before searching. For slowed / sped-up
+edits the synced timestamps are stretched by (track length / original length).
+Results are cached in ~/.cache/coil/lyrics/.
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+
+API = "https://lrclib.net/api/search"
+UA = "coil-lyrics (Quickshell desktop shell)"
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "coil", "lyrics")
+
+SLOW = re.compile(r"\b(slowed|slow(ed)?\s*\+|daycore|chopped)\b", re.I)
+FAST = re.compile(r"\b(sped\s*up|speed\s*up|nightcore|spedup)\b", re.I)
+NOISE = re.compile(r"\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|live|remaster(ed)?|mv|music video)\b", re.I)
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKC", s or "")
+    s = "".join(c for c in s if unicodedata.category(c)[0] != "C")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def clean(s):
+    s = re.sub(r"[\(\[\{【].*?[\)\]\}】]", " ", s)          # (slowed + reverb), [lyrics]
+    s = re.sub(r"\s(ft|feat)\.?\s.*$", " ", s, flags=re.I)  # featured artists
+    s = re.sub(r"[|•·~]+.*$", " ", s)                       # "song | tiktok version"
+    s = re.sub(r"[^\w\s'&-]", " ", s)
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def words(s):
+    return set(re.findall(r"\w+", clean(s)))
+
+
+def search(q):
+    url = API + "?" + urllib.parse.urlencode({"q": q})
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+
+
+def parse_lrc(text, scale):
+    lines = []
+    for raw in (text or "").splitlines():
+        stamps = re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", raw)
+        body = re.sub(r"\[\d+:\d+(?:\.\d+)?\]", "", raw).strip()
+        for m, s in stamps:
+            lines.append({"t": round((int(m) * 60 + float(s)) * scale, 2), "text": body})
+    lines.sort(key=lambda l: l["t"])
+    return lines
+
+
+def pick(results, want, length, hint):
+    best, best_score = None, -1e9
+    for r in results:
+        if not (r.get("syncedLyrics") or r.get("plainLyrics")) or r.get("instrumental"):
+            continue
+        have = words(r.get("trackName", "") + " " + r.get("artistName", ""))
+        overlap = len(want & have) / max(1, len(want))
+        if overlap < 0.5:
+            continue
+        score = overlap * 10
+        if r.get("syncedLyrics"):
+            score += 4
+        if NOISE.search(r.get("trackName", "")) or NOISE.search(r.get("albumName", "") or ""):
+            score -= 3                       # prefer the plain studio recording
+        d = float(r.get("duration") or 0)
+        if d and length:
+            ratio = length / d
+            if hint == "slow":
+                score += 2 if 1.03 < ratio < 1.6 else -4
+            elif hint == "fast":
+                score += 2 if 0.6 < ratio < 0.97 else -4
+            else:
+                score -= min(abs(length - d), 30) / 5
+        if score > best_score:
+            best, best_score = r, score
+    return best
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+    artist, title, length = norm(sys.argv[1]), norm(sys.argv[2]), float(sys.argv[3] or 0)
+
+    key = hashlib.sha1(f"{artist}\n{title}\n{round(length)}".encode()).hexdigest()
+    cache_file = os.path.join(CACHE, key + ".json")
+    if os.path.exists(cache_file):
+        with open(cache_file) as f:
+            sys.stdout.write(f.read())
+        return
+
+    hint = "slow" if SLOW.search(title) else "fast" if FAST.search(title) else ""
+    t = clean(title)
+    queries = []
+    if " - " in t:                            # "a - b": either order works for lrclib's q=
+        queries.append(t.replace(" - ", " "))
+    else:
+        queries.append(f"{t} {clean(artist)}")
+        queries.append(t)
+
+    out = {"found": False, "artist": artist, "title": title, "synced": False, "scale": 1.0, "lines": []}
+    for q in queries:
+        try:
+            results = search(q)
+        except Exception as e:  # offline, rate limited, …
+            out["error"] = str(e)
+            print(json.dumps(out))
+            return                            # don't cache failures
+        want = words(q)
+        r = pick(results, want, length, hint)
+        if not r:
+            continue
+        d = float(r.get("duration") or 0)
+        scale = 1.0
+        if r.get("syncedLyrics") and d and length and abs(length / d - 1) > 0.02 and 0.6 < length / d < 1.6:
+            scale = round(length / d, 4)
+        out.update(found=True, artist=r.get("artistName", ""), title=r.get("trackName", ""), scale=scale)
+        if r.get("syncedLyrics"):
+            out["synced"] = True
+            out["lines"] = parse_lrc(r["syncedLyrics"], scale)
+        else:
+            out["lines"] = [{"t": -1, "text": l} for l in r["plainLyrics"].splitlines()]
+        break
+
+    os.makedirs(CACHE, exist_ok=True)
+    with open(cache_file, "w") as f:
+        json.dump(out, f)
+    print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    main()

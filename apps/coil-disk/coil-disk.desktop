@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Coil Disk
+GenericName=Now Playing
+Comment=Spinning cover of the current song — double-click it for the equalizer
+Exec=quickshell -c coil ipc call music toggle disk
+Icon=media-optical
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;vinyl;equalizer;lyrics;soundcloud;

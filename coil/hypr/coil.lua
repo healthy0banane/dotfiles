@@ -50,3 +50,37 @@ hl.layer_rule({
     match = { namespace = "^coil-wallpaper$" },
     no_anim = true,
 })
+
+-- music windows: spinning disk (double-click it for the EQ), lyrics
+local function md(text) return { description = "Music: " .. text } end
+hl.bind(mod .. " + ALT + D", ipc("music toggle disk"),   md("Spinning disk"))
+hl.bind(mod .. " + ALT + L", ipc("music toggle lyrics"), md("Lyrics"))
+hl.window_rule({
+    name  = "coil-music-float",
+    match = { class = "^org\\.quickshell$", title = "^Coil (Disk|EQ|Lyrics)$" },
+    float = true,
+    opaque = true,
+})
+hl.window_rule({
+    name  = "coil-music-disk",
+    match = { class = "^org\\.quickshell$", title = "^Coil Disk$" },
+    size  = "360 430",
+    move  = "monitor_w*0.5-700 monitor_h*0.5-215",
+    border_size = 0,
+    no_shadow   = true,
+    no_blur     = true,
+})
+hl.window_rule({
+    name  = "coil-music-eq",
+    match = { class = "^org\\.quickshell$", title = "^Coil EQ$" },
+    size  = "500 470",
+    move  = "monitor_w*0.5-320 monitor_h*0.5-235",
+    border_size = 0,
+})
+hl.window_rule({
+    name  = "coil-music-lyrics",
+    match = { class = "^org\\.quickshell$", title = "^Coil Lyrics$" },
+    size  = "440 600",
+    move  = "monitor_w*0.5+200 monitor_h*0.5-300",
+    border_size = 0,
+})

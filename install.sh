@@ -64,7 +64,13 @@ mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/icons/hicolor/scalable/a
 link "$HERE/apps/soundcloud/soundcloud"         "$HOME/.local/bin/soundcloud"
 link "$HERE/apps/soundcloud/soundcloud.desktop" "$DATA/applications/soundcloud.desktop"
 link "$HERE/apps/soundcloud/soundcloud.svg"     "$DATA/icons/hicolor/scalable/apps/soundcloud.svg"
-link "$HERE/cava/config"                        "$CFG/cava/config"
+# cava/config is a template: Coil writes ~/.config/cava/config from it with the
+# wallpaper's colours (coil-cava-theme). Without Coil, use the template as is.
+if [ -L "$CFG/cava/config" ] || [ ! -e "$CFG/cava/config" ]; then
+	cp -f "$HERE/cava/config" "$CFG/cava/config.tmp" && mv -f "$CFG/cava/config.tmp" "$CFG/cava/config"
+	say "wrote  $CFG/cava/config"
+fi
+link "$HERE/apps/coil-disk/coil-disk.desktop"   "$DATA/applications/coil-disk.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" || true
 command -v playerctl >/dev/null 2>&1 || warn "playerctl not found — media keys need media-sound/playerctl"

@@ -1,3 +1,6 @@
+# cava template. Coil (coil-cava-theme) copies this to ~/.config/cava/config
+# and replaces [color] with the wallpaper's colours.
+
 [general]
 framerate = 60
 bar_width = 2
