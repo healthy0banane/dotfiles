@@ -50,6 +50,7 @@ link "$HERE/bin/coil-fade"                 "$BIN/coil-fade"
 link "$HERE/bin/coil-cover-log"            "$BIN/coil-cover-log"
 link "$HERE/bin/coil-clip"                 "$BIN/coil-clip"
 link "$HERE/bin/coil-record"               "$BIN/coil-record"
+link "$HERE/bin/coil-cursor"               "$BIN/coil-cursor"
 link "$HERE/hypr/coil.lua"                "$CFG/hypr/coil.lua"
 # conf.d is user-tunable: copy once, never overwrite
 for f in coil coil-nightlight; do

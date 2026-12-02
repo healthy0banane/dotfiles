@@ -53,6 +53,7 @@ ShellRoot {
         Clipboard.entries;     // starts the clipboard watcher
         Listening.streak;
         Startup.revealed;      // login intro (once per session)
+        CursorTheme.hex;       // Gentoo pointer in the theme colour
         Daylight.dim;
     }
 }

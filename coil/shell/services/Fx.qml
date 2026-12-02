@@ -17,7 +17,6 @@ import Quickshell.Hyprland
 //   history    – every cover played goes into a collage wallpaper (bin/coil-cover-log)
 //   flash      – new windows open with an accent-coloured border flash
 //   bounce     – the bar's workspace dots bounce with the music
-//   parallax   – the wallpaper drifts slightly with the mouse (Cursor.qml)
 //   pet        – a little creature living on your windows (Pet.qml)
 //   intro      – animated logo when you log in (Intro.qml)
 // Audio levels come from cava (share/cava-raw.conf), run only while music plays.
@@ -37,7 +36,6 @@ Singleton {
     property alias history: cfg.history
     property alias flash: cfg.flash
     property alias bounce: cfg.bounce
-    property alias parallax: cfg.parallax
     property alias pet: cfg.pet
     property alias intro: cfg.intro
 
@@ -46,7 +44,7 @@ Singleton {
         ["songColors", "Song colours"], ["visualizer", "Visualizer"], ["pulse", "Beat borders"],
         ["lyrics", "Desktop lyrics"], ["crossfade", "Crossfade"], ["drops", "Drop zoom"],
         ["daylight", "Daylight"], ["living", "Living wallpaper"], ["history", "Cover history"],
-        ["flash", "Window flash"], ["bounce", "Bar bounce"], ["parallax", "Parallax"],
+        ["flash", "Window flash"], ["bounce", "Bar bounce"],
         ["pet", "Desktop pet"], ["intro", "Login intro"]
     ]
     readonly property var aliases: ({ song: "songColors", viz: "visualizer" })
@@ -73,7 +71,6 @@ Singleton {
             property bool history: true
             property bool flash: true
             property bool bounce: true
-            property bool parallax: true
             property bool pet: true
             property bool intro: true
         }

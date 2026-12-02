@@ -4,12 +4,12 @@ import Quickshell
 import Quickshell.Io
 
 // Global mouse position, polled from Hyprland's socket (~20×/s) while
-// something needs it (wallpaper parallax, the pet).
+// something needs it (the pet).
 Singleton {
     id: root
     property real x: 0
     property real y: 0
-    readonly property bool wanted: Fx.parallax || Fx.pet
+    readonly property bool wanted: Fx.pet
 
     Timer {
         interval: 50

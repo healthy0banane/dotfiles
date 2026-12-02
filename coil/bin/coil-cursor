@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""coil-cursor — the mouse pointer is the Gentoo logo, in any colour.
+
+    coil-cursor '#ff6b9d'      paint it and make Hyprland use it
+    coil-cursor                the last colour again (e.g. at login)
+
+Builds a tiny XCursor theme in ~/.icons/coil-gentoo-{a,b}: only the
+arrow is replaced, every other shape (text, hand, resize, …) is inherited from
+breeze_cursors. The two copies are swapped on each change so Hyprland reloads.
+The shell calls this whenever the theme colour changes (services/CursorTheme.qml).
+"""
+import os, re, struct, subprocess, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LOGO = os.path.join(HERE, "..", "share", "gentoo.svg")
+ICONS = os.path.expanduser("~/.icons")    # Hyprland doesn't look in ~/.local/share/icons
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "coil", "cursor")
+SIZES = (24, 32, 48, 64)                 # nominal sizes; 1×–2.5× scaling
+HOT = 4 / 27                             # hotspot: the logo's top-left
+INHERIT = "breeze_cursors"
+ARROW = ("left_ptr", "default", "arrow", "top_left_arrow", "left_arrow")
+SIZE = os.environ.get("XCURSOR_SIZE", "24")
+
+def svg(colour):
+    d = re.search(r' d="([^"]+)"', open(LOGO).read()).group(1)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.5 -1.5 27 27">
+<path d="{d}" fill="#151515" stroke="#151515" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="{d}" fill="{colour}"/></svg>'''.encode()
+
+def argb(png, size):
+    """Premultiplied little-endian ARGB, as XCursor wants it."""
+    raw = subprocess.run(["magick", "png:-", "-depth", "8", "rgba:-"], input=png,
+                         capture_output=True, check=True).stdout
+    out = bytearray()
+    for i in range(0, size * size * 4, 4):
+        r, g, b, a = raw[i:i + 4]
+        out += struct.pack("<I", (a << 24) | (r * a // 255 << 16) | (g * a // 255 << 8) | (b * a // 255))
+    return bytes(out)
+
+def xcursor(colour):
+    src = svg(colour)
+    images = []
+    for s in SIZES:
+        png = subprocess.run(["rsvg-convert", "-w", str(s), "-h", str(s)], input=src,
+                             capture_output=True, check=True).stdout
+        hot = round(s * HOT)
+        images.append(struct.pack("<9I", 36, 0xfffd0002, s, 1, s, s, hot, hot, 0) + argb(png, s))
+    head = 16 + 12 * len(images)
+    toc, pos = b"", head
+    for s, img in zip(SIZES, images):
+        toc += struct.pack("<3I", 0xfffd0002, s, pos)
+        pos += len(img)
+    return struct.pack("<4I", 0x72756358, 16, 0x10000, len(images)) + toc + b"".join(images)
+
+def main():
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    if len(sys.argv) > 1:
+        colour = sys.argv[1]
+    else:
+        try: colour = open(STATE).read().split()[0]
+        except (OSError, IndexError): colour = "#a594f9"
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+        sys.exit(f"not a colour: {colour}")
+    try: last = open(STATE).read().split()
+    except OSError: last = []
+    slot = "b" if len(last) > 1 and last[1] == "a" else "a"
+
+    theme = os.path.join(ICONS, "coil-gentoo-" + slot)
+    cursors = os.path.join(theme, "cursors")
+    os.makedirs(cursors, exist_ok=True)
+    with open(os.path.join(theme, "index.theme"), "w") as f:
+        f.write(f"[Icon Theme]\nName=coil-gentoo-{slot}\nComment=Gentoo pointer by Coil\nInherits={INHERIT}\n")
+    data = xcursor(colour)
+    for name in ARROW:
+        tmp = os.path.join(cursors, "." + name)
+        with open(tmp, "wb") as f: f.write(data)
+        os.replace(tmp, os.path.join(cursors, name))
+    # a stable name for apps that read the theme at start (XCURSOR_THEME=coil-gentoo)
+    link = os.path.join(ICONS, "coil-gentoo")
+    tmp = link + ".new"
+    if os.path.lexists(tmp): os.remove(tmp)
+    os.symlink("coil-gentoo-" + slot, tmp)
+    os.replace(tmp, link)
+
+    subprocess.run(["hyprctl", "setcursor", "coil-gentoo-" + slot, SIZE], capture_output=True)
+    with open(STATE, "w") as f: f.write(f"{colour} {slot}\n")
+
+if __name__ == "__main__":
+    main()

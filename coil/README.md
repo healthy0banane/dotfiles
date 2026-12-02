@@ -16,6 +16,7 @@ own design and code.
 - **Bar**: launcher button, coil workspaces, an OpenRC indicator (turns red when a service has crashed), media, clock, tray, DND, night light, network, volume, battery, and power
 - **Launcher** (`SUPER+R`): fuzzy app search, `>cmd` runs a shell command, `=1+2` is a calculator, `rc` opens the services panel
 - **Hub** (`SUPER+A`): quick tiles, volume, MPRIS media card, notification history, and a **listening streak** graph (18 weeks, one square per day, in `~/.local/state/coil/listening.json`)
+- **Gentoo cursor**: the pointer is the Gentoo logo, in the theme colour, so it changes with every song (and with the wallpaper). Black-and-white themes get Gentoo lavender. `bin/coil-cursor '#ff6b9d'` paints it by hand; text, hand and resize cursors stay breeze
 - **Window peek** (`SUPER+Tab`): every open window as a live thumbnail, across all workspaces. Type to filter, Tab or the arrow keys to move, Enter or a click to jump there
 - **Workspace previews**: hover a workspace dot in the bar to see a live miniature of it
 - **Clipboard history** (`SUPER+SHIFT+V`): the last 80 things you copied, text and images (`bin/coil-clip`, kept in `~/.local/share/coil/clips`). Type to search, Enter copies it back, Del forgets one. Copies that a password manager marks as secret are never saved
@@ -42,7 +43,6 @@ own design and code.
   - **daylight**: the wallpaper turns golden before sunset, rosy at dusk, cool and dim at night, and pink at dawn, following the night-light hours
   - **living wallpaper**: film grain and drifting dust on black-and-white wallpapers (GPU shader, `shell/shaders/living.frag`)
   - **window flash**: new windows pop in with an accent-coloured border flash
-  - **parallax**: the wallpaper drifts a little with the mouse
   - **desktop pet**: Coily, a small pixel blob, lives on the top edge of your focused window. It wanders, hops over when you switch windows, dances to the music, watches your mouse, falls asleep after a while, and shows hearts when you click it
   - **login intro**: once per session, a coil spiral draws itself and "coil" pops in, then it fades out and the bar slides in. Replay it with `quickshell -c coil ipc call intro play`
 - **Lock screen** (`SUPER+L`): blurred wallpaper, the spinning disc, the current lyric line, and media controls. It unlocks through PAM. `quickshell -c coil ipc call lock preview` shows it in a window. If the shell ever crashes while locked, switch to a TTY (`Ctrl+Alt+F2`), log in, run `WAYLAND_DISPLAY=wayland-1 hyprlock`, then switch back to the desktop's TTY
