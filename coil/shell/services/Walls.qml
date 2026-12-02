@@ -93,6 +93,7 @@ Singleton {
         function next(): void { root.step(1); }
         function prev(): void { root.step(-1); }
         function random(): void { root.random(); }
+        function rescan(): void { root.rescan(); }
         function transition(name: string): void { if (root.transitions.includes(name)) cfg.transition = name; }
     }
 }

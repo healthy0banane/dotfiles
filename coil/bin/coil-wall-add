@@ -1,0 +1,54 @@
+#!/bin/sh
+# coil-wall-add — add images to the wallpaper rotation from links.
+#
+#   coil-wall-add <url> [url ...]
+#
+# Takes direct image links, Pinterest pin links (pinterest.com/pin/…, pin.it/…)
+# or any page with an og:image. Saves to ~/Pictures/Wallpapers as pin-<hash>.jpg,
+# sized to fill 2560x1440, then tells Coil to rescan. Small or portrait images
+# are kept but flagged, since they'll look soft or cropped on a wide screen.
+set -eu
+
+DIR="${COIL_WALLPAPERS:-$HOME/Pictures/Wallpapers}"
+UA="Mozilla/5.0 (X11; Linux x86_64) coil-wall-add"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+[ $# -ge 1 ] || { sed -n '2,9p' "$0"; exit 2; }
+mkdir -p "$DIR"
+
+image_url() { # page or image url -> image url
+	url="$1"
+	ctype="$(curl -sIL -m 15 -A "$UA" "$url" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{t=$2} END{print t}')"
+	case "$ctype" in image/*) printf '%s' "$url"; return ;; esac
+	page="$TMP/page.html"
+	curl -sL -m 20 -A "$UA" -o "$page" "$url" || return 1
+	# Pinterest: biggest version of the pin's image
+	img="$(grep -o 'https://i\.pinimg\.com/originals/[0-9a-f/]*\.[a-z]*' "$page" | head -1)"
+	[ -n "$img" ] || img="$(grep -o 'https://i\.pinimg\.com/736x/[0-9a-f/]*\.[a-z]*' "$page" | head -1 | sed 's|/736x/|/originals/|')"
+	[ -n "$img" ] || img="$(grep -o '<meta[^>]*property="og:image"[^>]*>' "$page" | head -1 | sed 's/.*content="\([^"]*\)".*/\1/')"
+	[ -n "$img" ] || return 1
+	printf '%s' "$img"
+}
+
+added=0
+for url in "$@"; do
+	img="$(image_url "$url")" || { echo "✗ no image found: $url" >&2; continue; }
+	raw="$TMP/raw"
+	if ! curl -sfL -m 60 -A "$UA" -o "$raw" "$img"; then
+		# Pinterest "originals" sometimes 403s; fall back to the 736px version
+		alt="$(printf '%s' "$img" | sed 's|/originals/|/736x/|')"
+		[ "$alt" != "$img" ] && curl -sfL -m 60 -A "$UA" -o "$raw" "$alt" || { echo "✗ download failed: $img" >&2; continue; }
+	fi
+	file -b --mime-type "$raw" | grep -q '^image/' || { echo "✗ not an image: $img" >&2; continue; }
+	set -- $(magick identify -format '%w %h' "$raw[0]" 2>/dev/null) ; w=${1:-0}; h=${2:-0}
+	name="pin-$(sha1sum "$raw" | cut -c1-10).jpg"
+	if [ -e "$DIR/$name" ]; then echo "= already added: $name"; continue; fi
+	magick "$raw[0]" -resize '2560x1440^' -gravity center -extent 2560x1440 -quality 92 "$DIR/$name" 2>/dev/null
+	note=""
+	[ "$h" -gt "$w" ] && note=" (portrait — top and bottom get cropped)"
+	[ "$w" -lt 1920 ] && [ "$h" -le "$w" ] && note=" (only ${w}px wide — may look soft)"
+	echo "✓ $name  ${w}x${h}$note"
+	added=$((added + 1))
+done
+
+[ $added -gt 0 ] && quickshell -c coil ipc call wallpaper rescan >/dev/null 2>&1 || true
+echo "$added added to $DIR"

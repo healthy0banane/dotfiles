@@ -69,6 +69,7 @@ hl.window_rule({
     border_size = 0,
     no_shadow   = true,
     no_blur     = true,
+    pin         = true,         -- stays on every workspace
 })
 hl.window_rule({
     name  = "coil-music-eq",
@@ -84,3 +85,7 @@ hl.window_rule({
     move  = "monitor_w*0.5+200 monitor_h*0.5-300",
     border_size = 0,
 })
+
+-- window border colours follow the wallpaper (written by bin/coil-theme)
+local state = os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")
+pcall(dofile, state .. "/coil/hypr-colors.lua")

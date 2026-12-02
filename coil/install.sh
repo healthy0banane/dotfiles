@@ -44,6 +44,8 @@ link "$HERE/bin/coild"                    "$BIN/coild"
 link "$HERE/bin/coil-eq"                  "$BIN/coil-eq"
 link "$HERE/bin/coil-lyrics"              "$BIN/coil-lyrics"
 link "$HERE/bin/coil-cava-theme"          "$BIN/coil-cava-theme"
+link "$HERE/bin/coil-theme"                "$BIN/coil-theme"
+link "$HERE/bin/coil-wall-add"             "$BIN/coil-wall-add"
 link "$HERE/hypr/coil.lua"                "$CFG/hypr/coil.lua"
 # conf.d is user-tunable: copy once, never overwrite
 for f in coil coil-nightlight; do
