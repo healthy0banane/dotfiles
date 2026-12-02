@@ -30,6 +30,17 @@ Overlay {
 
     function apply() { if (selected) Walls.set(selected); }
 
+    // the list re-sorts by colour as new wallpapers get analysed: stay on the same one
+    property string keep: ""
+    onSelectedChanged: if (selected) keep = selected
+    Connections {
+        target: Walls
+        function onFilesChanged() {
+            const i = Walls.files.indexOf(root.keep || Walls.current);
+            if (i >= 0) view.currentIndex = i;
+        }
+    }
+
     // ── blurred backdrop of the selected wallpaper ─────────
     Image {
         id: backdropImg
