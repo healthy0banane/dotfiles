@@ -10,6 +10,10 @@ git clone https://github.com/healthy0banane/dotfiles.git ~/dotfiles
 ```
 Or download a release tarball, extract it, and run `./install.sh`.
 
+Also installs a SoundCloud desktop app (Brave `--app` window, SUPER+ALT+S)
+and a cava visualizer config (SUPER+ALT+V). Needs `media-sound/playerctl`
+and `media-sound/cava`.
+
 Everything is symlinked, so edits in the repo apply immediately. Existing
 files are backed up as `*.bak.<timestamp>`. See `coil/README.md` for Coil
 dependencies and commands.

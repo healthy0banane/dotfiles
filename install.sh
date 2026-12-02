@@ -58,6 +58,18 @@ command -v Hyprland >/dev/null 2>&1 || command -v hyprland >/dev/null 2>&1 \
 mkdir -p "$CFG/hypr"
 link "$HERE/hypr/hyprland.lua" "$CFG/hypr/hyprland.lua"
 
+# ── SoundCloud app (Brave --app) + cava ─────────────────────
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/icons/hicolor/scalable/apps" "$CFG/cava"
+link "$HERE/apps/soundcloud/soundcloud"         "$HOME/.local/bin/soundcloud"
+link "$HERE/apps/soundcloud/soundcloud.desktop" "$DATA/applications/soundcloud.desktop"
+link "$HERE/apps/soundcloud/soundcloud.svg"     "$DATA/icons/hicolor/scalable/apps/soundcloud.svg"
+link "$HERE/cava/config"                        "$CFG/cava/config"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" || true
+command -v playerctl >/dev/null 2>&1 || warn "playerctl not found — media keys need media-sound/playerctl"
+command -v cava >/dev/null 2>&1 || warn "cava not found — SUPER+ALT+V needs media-sound/cava"
+
 # ── Coil shell ──────────────────────────────────────────────
 if [ "$WITH_COIL" = 1 ]; then
 	say "installing Coil"

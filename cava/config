@@ -1,0 +1,21 @@
+[general]
+framerate = 60
+bar_width = 2
+bar_spacing = 1
+
+[input]
+method = pipewire
+source = auto
+
+[output]
+method = ncurses
+
+[color]
+gradient = 1
+gradient_count = 3
+gradient_color_1 = '#e8442e'
+gradient_color_2 = '#ff7a2f'
+gradient_color_3 = '#ffb347'
+
+[smoothing]
+noise_reduction = 77

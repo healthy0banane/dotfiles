@@ -1,0 +1,11 @@
+#!/bin/sh
+# Launch SoundCloud as a standalone Brave app window.
+for b in brave-browser-stable brave-browser brave-bin brave brave-origin; do
+    if command -v "$b" >/dev/null 2>&1; then
+        BRAVE=$(command -v "$b")
+        break
+    fi
+done
+[ -z "$BRAVE" ] && [ -x "$HOME/.local/bin/brave-origin" ] && BRAVE="$HOME/.local/bin/brave-origin"
+[ -n "$BRAVE" ] || { echo "soundcloud: no Brave binary found" >&2; exit 1; }
+exec setsid -f "$BRAVE" --ozone-platform=wayland --app=https://soundcloud.com --class=soundcloud "$@" >/dev/null 2>&1
