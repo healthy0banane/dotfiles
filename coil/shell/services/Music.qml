@@ -21,6 +21,8 @@ Singleton {
     property bool diskOpen: false
     property bool eqOpen: false
     property bool lyricsOpen: false
+    property bool onLock: false          // the lock screen shows the disc + lyrics too
+    readonly property bool wantLyrics: lyricsOpen || onLock
 
     function toggle(name) {
         if (name === "disk") diskOpen = !diskOpen;
@@ -32,7 +34,7 @@ Singleton {
     Timer {
         interval: 200
         repeat: true
-        running: root.player !== null && (root.lyricsOpen || root.diskOpen)
+        running: root.player !== null && (root.wantLyrics || root.diskOpen)
         onTriggered: {
             root.player.positionChanged();
             root.position = root.player.position;
@@ -51,8 +53,8 @@ Singleton {
     readonly property string bin: Quickshell.shellDir + "/../bin/"
 
     readonly property string trackKey: artist + "\n" + title
-    onTrackKeyChanged: if (lyricsOpen) fetchLyrics()
-    onLyricsOpenChanged: if (lyricsOpen && lyricsKey !== trackKey) fetchLyrics()
+    onTrackKeyChanged: if (wantLyrics) fetchLyrics()
+    onWantLyricsChanged: if (wantLyrics && lyricsKey !== trackKey) fetchLyrics()
 
     function fetchLyrics() {
         lyricsKey = trackKey;

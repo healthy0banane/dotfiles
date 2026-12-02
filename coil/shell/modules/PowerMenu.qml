@@ -15,7 +15,7 @@ Overlay {
     property string armed: ""   // action awaiting a second press
 
     readonly property var actions: [
-        { id: "lock",     glyph: "⚿", label: "Lock",     cmd: ["sh", "-c", "hyprlock || loginctl lock-session"] },
+        { id: "lock",     glyph: "⚿", label: "Lock",     cmd: ["sh", "-c", "quickshell -c coil ipc call lock lock || hyprlock"] },
         { id: "logout",   glyph: "⇥", label: "Logout",   cmd: null },
         { id: "suspend",  glyph: "☾", label: "Suspend",  cmd: ["loginctl", "suspend"] },
         { id: "reboot",   glyph: "↻", label: "Reboot",   cmd: ["loginctl", "reboot"] },

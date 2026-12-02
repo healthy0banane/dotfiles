@@ -21,6 +21,13 @@ own design and code.
 - **Wallpaper**: drawn by Coil itself with a crossfade. Pick one with `SUPER+W`; it reads `~/Pictures/Wallpapers`
 - **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind). Reboot and shutdown need a second press to confirm
 - **Volume OSD**
+- **Music** (SoundCloud or any MPRIS player):
+  - spinning cover disc (`SUPER+ALT+D`), EQ (double-click the disc), lyrics (`SUPER+ALT+L`)
+  - **song colours** (`SUPER+ALT+T`): while music plays, the whole theme (bar, borders, kitty, Wofi, cava) follows the cover art, then fades back to the wallpaper. Black-and-white wallpapers get recoloured with the song too (a gradient map, `shell/shaders/tint.frag`)
+  - **wallpaper visualizer** (`SUPER+ALT+G`): bars rise from the bottom of the wallpaper, behind your windows
+  - **beat borders** (`SUPER+ALT+P`): the focused window's border flashes on the kick and turns with the beat
+  - all three also have Hub tiles; audio levels come from cava (`share/cava-raw.conf`), which only runs while music plays
+- **Lock screen** (`SUPER+L`): blurred wallpaper, the spinning disc, the current lyric line, and media controls. It unlocks through PAM. `quickshell -c coil ipc call lock preview` shows it in a window. If the shell ever crashes while locked, switch to a TTY (`Ctrl+Alt+F2`), log in, run `WAYLAND_DISPLAY=wayland-1 hyprlock`, then switch back to the desktop's TTY
 
 ## Install
 ```sh

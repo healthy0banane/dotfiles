@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.services
+import qs.components
 
 // Wallpaper layer with animated transitions (fade / wipe / grow / slide / zoom).
 // `base` always holds the settled wallpaper; `incoming` animates the new one in
@@ -52,61 +53,72 @@ PanelWindow {
     }
     Component.onCompleted: change(Walls.current)
 
-    // ── settled image ───────────────────────────────────────
-    Image {
-        id: base
-        width: root.width; height: root.height
-        x: root.busy && root.kind === "slide" ? -root.width * 0.3 * root.p : 0
-        scale: root.busy && root.kind === "zoom" ? 1 + 0.06 * root.p : 1
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        onStatusChanged: root.settle()
-    }
-
-    // ── incoming image, clipped by a moving window ─────────
+    // both images, recoloured with the song on black-and-white wallpapers
     Item {
-        id: incoming
-        visible: false
-        clip: true
-        readonly property real w: root.width
-        readonly property real h: root.height
-        x: root.kind === "slide" ? w * (1 - root.p) : root.kind === "grow" ? w / 2 * (1 - root.p) : 0
-        y: root.kind === "grow" ? h / 2 * (1 - root.p) : 0
-        width: root.kind === "wipe" ? w * root.p : root.kind === "grow" ? w * root.p : w
-        height: root.kind === "grow" ? h * root.p : h
-        opacity: root.kind === "fade" || root.kind === "zoom" ? root.p : 1
+        id: scene
+        anchors.fill: parent
+        layer.enabled: Theme.wallTint > 0.001
+        layer.effect: WallTint {}
 
+        // ── settled image ───────────────────────────────────────
         Image {
-            id: incImg
-            // stay pinned to the screen while the clip window moves
-            x: root.kind === "slide" ? 0 : -incoming.x
-            y: -incoming.y
+            id: base
             width: root.width; height: root.height
-            scale: root.kind === "zoom" ? 1.18 - 0.18 * root.p : 1
+            x: root.busy && root.kind === "slide" ? -root.width * 0.3 * root.p : 0
+            scale: root.busy && root.kind === "zoom" ? 1 + 0.06 * root.p : 1
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
-            onStatusChanged: if (status === Image.Ready && !root.busy && source.toString()) root.go()
+            onStatusChanged: root.settle()
         }
 
-        // glowing leading edge for wipe / grow
-        Rectangle {
-            visible: root.kind === "wipe"
-            anchors.right: parent.right
-            width: 3; height: parent.height
-            color: Theme.accent
-            opacity: 0.9 * (1 - root.p)
-        }
-        Rectangle {
-            visible: root.kind === "grow"
-            anchors.fill: parent
-            color: "transparent"
-            border.width: 3
-            border.color: Theme.accent
-            opacity: 0.9 * (1 - root.p)
+        // ── incoming image, clipped by a moving window ─────────
+        Item {
+            id: incoming
+            visible: false
+            clip: true
+            readonly property real w: root.width
+            readonly property real h: root.height
+            x: root.kind === "slide" ? w * (1 - root.p) : root.kind === "grow" ? w / 2 * (1 - root.p) : 0
+            y: root.kind === "grow" ? h / 2 * (1 - root.p) : 0
+            width: root.kind === "wipe" ? w * root.p : root.kind === "grow" ? w * root.p : w
+            height: root.kind === "grow" ? h * root.p : h
+            opacity: root.kind === "fade" || root.kind === "zoom" ? root.p : 1
+
+            Image {
+                id: incImg
+                // stay pinned to the screen while the clip window moves
+                x: root.kind === "slide" ? 0 : -incoming.x
+                y: -incoming.y
+                width: root.width; height: root.height
+                scale: root.kind === "zoom" ? 1.18 - 0.18 * root.p : 1
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+                onStatusChanged: if (status === Image.Ready && !root.busy && source.toString()) root.go()
+            }
+
+            // glowing leading edge for wipe / grow
+            Rectangle {
+                visible: root.kind === "wipe"
+                anchors.right: parent.right
+                width: 3; height: parent.height
+                color: Theme.accent
+                opacity: 0.9 * (1 - root.p)
+            }
+            Rectangle {
+                visible: root.kind === "grow"
+                anchors.fill: parent
+                color: "transparent"
+                border.width: 3
+                border.color: Theme.accent
+                opacity: 0.9 * (1 - root.p)
+            }
         }
     }
+
+    // music visualizer along the bottom edge (Fx.visualizer)
+    Visualizer {}
 
     NumberAnimation {
         id: anim

@@ -77,6 +77,37 @@ Overlay {
                 on: OpenRC.crashedCount === 0
                 onClicked: Panels.show("services")
             }
+            Tile {
+                Layout.fillWidth: true
+                glyph: "◐"
+                title: "Song colours"
+                sub: Fx.songColors ? (Theme.fromSong ? "following the cover" : "when music plays") : "wallpaper only"
+                on: Fx.songColors
+                onClicked: Fx.toggle("songColors")
+            }
+            Tile {
+                Layout.fillWidth: true
+                glyph: "▁▃▆"
+                title: "Visualizer"
+                sub: Fx.visualizer ? "on the wallpaper" : "off"
+                on: Fx.visualizer
+                onClicked: Fx.toggle("visualizer")
+            }
+            Tile {
+                Layout.fillWidth: true
+                glyph: "◈"
+                title: "Beat borders"
+                sub: Fx.pulse ? "pulse with the bass" : "off"
+                on: Fx.pulse
+                onClicked: Fx.toggle("pulse")
+            }
+            Tile {
+                Layout.fillWidth: true
+                glyph: "⚿"
+                title: "Lock"
+                sub: "SUPER + L"
+                onClicked: { Panels.close(); Quickshell.execDetached(["sh", "-c", "quickshell -c coil ipc call lock lock || hyprlock"]); }
+            }
         }
 
         // sliders

@@ -14,15 +14,8 @@ Singleton {
     readonly property color edge: Qt.alpha(Theme.accent, 0.35)
 
     // ── from the album cover (falls back to the wallpaper) ─
-    readonly property color cover: pick(coverQ.colors, root.accent)
-    readonly property color coverDeep: dark(darkest(coverQ.colors, Theme.base))
-
-    ColorQuantizer {
-        id: coverQ
-        source: Music.art
-        depth: 3
-        rescaleSize: 64
-    }
+    readonly property color cover: pick(Theme.coverColors, root.accent)
+    readonly property color coverDeep: dark(darkest(Theme.coverColors, Theme.base))
 
     // most colourful usable colour, lifted so it reads on a dark surface
     function pick(colors, fallback) {

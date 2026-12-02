@@ -3,24 +3,45 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Colours follow the wallpaper.
-//   colourful wallpaper       → its colours as accents, dark surfaces tinted to match
-//   black-and-white wallpaper → the monochrome palette (black, greys, white)
+// Colours follow the wallpaper — or, while music plays, the song's cover
+// (Fx.songColors; switches back a few seconds after the music stops).
+//   colourful image       → its colours as accents, dark surfaces tinted to match
+//   black-and-white image → the monochrome palette (black, greys, white)
 // The palette is also pushed to Hyprland borders, kitty, Wofi and cava
 // (bin/coil-theme) whenever it changes.
 Singleton {
     id: root
 
-    // ── wallpaper analysis ────────────────────────────────
-    readonly property var wallColors: wallQ.colors
+    // ── image analysis ────────────────────────────────────
     ColorQuantizer {
         id: wallQ
         source: Walls.current ? "file://" + Walls.current : ""
         depth: 3            // 8 colours
         rescaleSize: 96
     }
-    // { accent, accent2 } from the wallpaper, or null for a black-and-white one
-    readonly property var scheme: deriveScheme(wallQ.colors)
+    ColorQuantizer {
+        id: coverQ
+        source: Music.art
+        depth: 3
+        rescaleSize: 64
+    }
+    readonly property var coverColors: coverQ.colors
+
+    // follow the song while it plays; hold it briefly so pauses and track
+    // changes don't flash back to the wallpaper
+    readonly property bool songWanted: Fx.songColors && Music.playing && Music.art !== ""
+    property bool fromSong: false
+    onSongWantedChanged: {
+        if (songWanted) { songRelease.stop(); fromSong = true; }
+        else songRelease.restart();
+    }
+    Timer { id: songRelease; interval: 4000; onTriggered: root.fromSong = root.songWanted }
+
+    readonly property var sourceColors: fromSong && coverQ.colors.length ? coverQ.colors : wallQ.colors
+    readonly property var wallColors: wallQ.colors
+
+    // { accent, accent2 }, or null for a black-and-white source
+    readonly property var scheme: deriveScheme(sourceColors)
     readonly property bool colorful: scheme !== null
     readonly property real hue: colorful ? scheme.accent.hslHue : 0
 
@@ -34,14 +55,27 @@ Singleton {
     property color subtext:  colorful ? tint(0.68, 0.14)  : "#a0a0a0"
     property color muted:    colorful ? tint(0.45, 0.12)  : "#666666"
 
-    property color accent:   colorful ? scheme.accent  : "#ffffff"
-    property color accent2:  colorful ? scheme.accent2 : "#bbbbbb"
+    // final values (accent/accent2 below animate towards these)
+    readonly property color accentTarget:  colorful ? scheme.accent  : "#ffffff"
+    readonly property color accent2Target: colorful ? scheme.accent2 : "#bbbbbb"
+    property color accent:   accentTarget
+    property color accent2:  accent2Target
     property color danger:   "#ef6f6c"
     property color warn:     colorful ? "#e8b45c" : "#cccccc"
     property color ok:       colorful ? "#7fd88f" : "#dddddd"
     property color info:     colorful ? "#6fb7e8" : "#cccccc"
 
     property color glass:    Qt.alpha(base, 0.85)
+
+    // black-and-white wallpaper + colourful song → recolour the wallpaper
+    // itself with the song (components/WallTint.qml, a gradient map)
+    readonly property bool wallColorful: deriveScheme(wallQ.colors) !== null
+    readonly property bool tintWall: fromSong && colorful && wallQ.colors.length > 0 && !wallColorful
+    property real wallTint: tintWall ? 1 : 0
+    Behavior on wallTint { NumberAnimation { duration: root.animSlow * 3; easing.type: Easing.InOutQuad } }
+    readonly property color tintDark:  Qt.hsla(Math.max(0, accent.hslHue), 0.55, 0.045, 1)
+    readonly property color tintMid:   Qt.hsla(Math.max(0, accent2.hslHue), Math.min(0.8, accent2.hslSaturation), 0.36, 1)
+    readonly property color tintLight: Qt.hsla(Math.max(0, accent.hslHue), 0.6, 0.9, 1)
 
     // fade between palettes when the wallpaper changes
     Behavior on base     { ColorAnimation { duration: root.animSlow * 2 } }
@@ -102,19 +136,19 @@ Singleton {
 
     // ── push to the rest of the system ────────────────────
     // computed from the targets (not the animated values) so apps get the final colours
-    readonly property string exported: !wallQ.colors.length ? "" : JSON.stringify({
+    readonly property string exported: !sourceColors.length ? "" : JSON.stringify({
         colorful: colorful,
         base:    hex(colorful ? tint(0.055, 0.28) : "#0a0a0a"),
         surface: hex(colorful ? tint(0.11, 0.22)  : "#1a1a1a"),
         border:  hex(colorful ? tint(0.23, 0.20)  : "#333333"),
         text:    hex(colorful ? tint(0.93, 0.18)  : "#eeeeee"),
         subtext: hex(colorful ? tint(0.68, 0.14)  : "#a0a0a0"),
-        accent:  hex(colorful ? scheme.accent  : "#ffffff"),
-        accent2: hex(colorful ? scheme.accent2 : "#bbbbbb"),
-        cava:    cavaGradient(colorful ? scheme.accent : Qt.color("#ffffff"))
+        accent:  hex(accentTarget),
+        accent2: hex(accent2Target),
+        cava:    cavaGradient(accentTarget)
     })
     onExportedChanged: if (exported) pushLater.restart()
-    Component.onCompleted: if (exported) pushLater.restart()
+    Component.onCompleted: { fromSong = songWanted; if (exported) pushLater.restart(); }
     Timer {
         id: pushLater
         interval: 400

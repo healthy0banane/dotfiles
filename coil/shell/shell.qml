@@ -30,6 +30,7 @@ ShellRoot {
     Keybinds {}
     NotificationPopups {}
     Osd {}
+    Lock {}
 
     // music windows (SUPER+ALT+D, or `coild disk`)
     LazyLoader { active: Music.diskOpen;   MusicDisk {} }
@@ -43,5 +44,6 @@ ShellRoot {
         OpenRC.systemServices;
         Eq.enabled;   // restores the equalizer if it was on
         MusicPalette.accent;   // keeps cava in the wallpaper colours
+        Fx.pulse;              // music effects (visualizer, pulsing borders)
     }
 }

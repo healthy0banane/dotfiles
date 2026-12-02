@@ -55,6 +55,14 @@ hl.layer_rule({
 local function md(text) return { description = "Music: " .. text } end
 hl.bind(mod .. " + ALT + D", ipc("music toggle disk"),   md("Spinning disk"))
 hl.bind(mod .. " + ALT + L", ipc("music toggle lyrics"), md("Lyrics"))
+hl.bind(mod .. " + ALT + T", ipc("fx toggle songColors"), md("Theme follows the song cover (toggle)"))
+hl.bind(mod .. " + ALT + G", ipc("fx toggle visualizer"), md("Wallpaper visualizer (toggle)"))
+hl.bind(mod .. " + ALT + P", ipc("fx toggle pulse"),      md("Borders pulse with the beat (toggle)"))
+
+-- lock screen with the spinning disc + lyrics (falls back to hyprlock)
+hl.bind(mod .. " + L", ipc("lock lock", "hyprlock"), d("Lock screen"))
+-- if the shell dies while locked, let hyprlock take over the lock
+hl.config({ misc = { allow_session_lock_restore = true } })
 hl.window_rule({
     name  = "coil-music-float",
     match = { class = "^org\\.quickshell$", title = "^Coil (Disk|EQ|Lyrics)$" },
