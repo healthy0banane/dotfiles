@@ -58,6 +58,8 @@ hl.bind(mod .. " + ALT + L", ipc("music toggle lyrics"), md("Lyrics"))
 hl.bind(mod .. " + ALT + T", ipc("fx toggle songColors"), md("Theme follows the song cover (toggle)"))
 hl.bind(mod .. " + ALT + G", ipc("fx toggle visualizer"), md("Wallpaper visualizer (toggle)"))
 hl.bind(mod .. " + ALT + P", ipc("fx toggle pulse"),      md("Borders pulse with the beat (toggle)"))
+hl.bind(mod .. " + ALT + Y", ipc("fx toggle lyrics"),     md("Lyrics on the desktop (toggle)"))
+hl.bind(mod .. " + ALT + N", ipc("music toggle card"),    md("Now-playing card (saved + copied)"))
 
 -- lock screen with the spinning disc + lyrics (falls back to hyprlock)
 hl.bind(mod .. " + L", ipc("lock lock", "hyprlock"), d("Lock screen"))
@@ -87,12 +89,30 @@ hl.window_rule({
     border_size = 0,
 })
 hl.window_rule({
+    name  = "coil-music-card",
+    match = { class = "^org\\.quickshell$", title = "^Coil Card$" },
+    float = true,
+    size  = "540 675",
+    move  = "monitor_w*0.5-270 monitor_h*0.5-337",
+    border_size = 0,
+    no_shadow   = true,
+    pin         = true,
+})
+hl.window_rule({
     name  = "coil-music-lyrics",
     match = { class = "^org\\.quickshell$", title = "^Coil Lyrics$" },
     size  = "440 600",
     move  = "monitor_w*0.5+200 monitor_h*0.5-300",
     border_size = 0,
 })
+
+-- windows pop in with a little overshoot (Coil flashes the accent border
+-- on open, Fx.flash) and sink away on close
+hl.curve("coilPop",  { type = "bezier", points = { {0.34, 1.56}, {0.64, 1} } })
+hl.curve("coilSink", { type = "bezier", points = { {0.55, 0}, {1, 0.45} } })
+hl.animation({ leaf = "windowsIn",  enabled = true, speed = 3.6, bezier = "coilPop",  style = "popin 70%" })
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 2.4, bezier = "coilSink", style = "popin 80%" })
+hl.animation({ leaf = "border",     enabled = true, speed = 2.5, bezier = "easeOutQuint" })
 
 -- window border colours follow the wallpaper (written by bin/coil-theme)
 local state = os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")

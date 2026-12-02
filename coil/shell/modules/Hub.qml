@@ -79,34 +79,39 @@ Overlay {
             }
             Tile {
                 Layout.fillWidth: true
-                glyph: "◐"
-                title: "Song colours"
-                sub: Fx.songColors ? (Theme.fromSong ? "following the cover" : "when music plays") : "wallpaper only"
-                on: Fx.songColors
-                onClicked: Fx.toggle("songColors")
-            }
-            Tile {
-                Layout.fillWidth: true
-                glyph: "▁▃▆"
-                title: "Visualizer"
-                sub: Fx.visualizer ? "on the wallpaper" : "off"
-                on: Fx.visualizer
-                onClicked: Fx.toggle("visualizer")
-            }
-            Tile {
-                Layout.fillWidth: true
-                glyph: "◈"
-                title: "Beat borders"
-                sub: Fx.pulse ? "pulse with the bass" : "off"
-                on: Fx.pulse
-                onClicked: Fx.toggle("pulse")
-            }
-            Tile {
-                Layout.fillWidth: true
                 glyph: "⚿"
                 title: "Lock"
                 sub: "SUPER + L"
                 onClicked: { Panels.close(); Quickshell.execDetached(["sh", "-c", "quickshell -c coil ipc call lock lock || hyprlock"]); }
+            }
+        }
+
+        // effects (Fx): click to switch each on / off
+        Txt { text: "Effects"; font.bold: true; color: Theme.subtext; font.pixelSize: Theme.fontSize - 2 }
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+            Repeater {
+                model: Fx.names
+                Rectangle {
+                    required property var modelData
+                    readonly property bool on: Fx[modelData[0]]
+                    width: lbl.implicitWidth + 22
+                    height: 28
+                    radius: 14
+                    color: on ? Qt.alpha(Theme.accent, 0.18) : (hov.hovered ? Theme.overlay : Theme.surface)
+                    border.color: on ? Qt.alpha(Theme.accent, 0.55) : Theme.border
+                    Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                    Txt {
+                        id: lbl
+                        anchors.centerIn: parent
+                        text: (parent.on ? "● " : "○ ") + parent.modelData[1]
+                        font.pixelSize: Theme.fontSize - 3
+                        color: parent.on ? Theme.accent : Theme.subtext
+                    }
+                    HoverHandler { id: hov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: Fx.toggle(parent.modelData[0]) }
+                }
             }
         }
 

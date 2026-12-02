@@ -1,0 +1,46 @@
+#!/bin/sh
+# coil-cover-log URL — remember a played cover and rebuild the history
+# collage wallpaper (~/Pictures/Wallpapers/coil-history.jpg): every cover
+# you've listened to, newest first, as a dimmed grid. Called by Fx.qml.
+#   coil-cover-log --rebuild    just rebuild the collage
+set -eu
+COVERS="${XDG_DATA_HOME:-$HOME/.local/share}/coil/covers"
+DIR="${COIL_WALLPAPERS:-$HOME/Pictures/Wallpapers}"
+OUT="$DIR/coil-history.jpg"
+mkdir -p "$COVERS" "$DIR"
+
+if [ "${1:-}" != "--rebuild" ]; then
+	url="${1:?usage: coil-cover-log URL | --rebuild}"
+	tmp="$(mktemp "$COVERS/.part.XXXXXX")"
+	case "$url" in
+		https://*|http://*) curl -sfL -m 20 -o "$tmp" "$url" || { rm -f "$tmp"; exit 0; } ;;
+		file://*) cp "${url#file://}" "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; } ;;   # browsers hand out temp files
+		*) rm -f "$tmp"; exit 0 ;;
+	esac
+	f="$COVERS/$(sha1sum < "$tmp" | cut -c1-16).jpg"
+	if [ -s "$f" ]; then touch "$f"; rm -f "$tmp"; exit 0; fi     # seen before: just bump it
+	magick "$tmp[0]" -resize 240x240^ -gravity center -extent 240x240 -quality 90 "$f" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+	rm -f "$tmp"
+fi
+
+# one rebuild at a time
+exec 9>"$COVERS/.lock"
+flock -n 9 || exit 0
+
+set -- $(ls -t "$COVERS"/*.jpg 2>/dev/null)
+[ $# -ge 6 ] || exit 0          # wait for a few covers before it becomes a wallpaper
+cols=16; rows=9; n=$((cols * rows))
+list="$(mktemp)"; trap 'rm -f "$list" "$OUT.tmp.jpg"' EXIT
+# fill the grid: newest covers first, then repeat them shuffled
+i=0
+while [ $i -lt $n ]; do
+	for f in "$@"; do [ $i -lt $n ] && echo "$f" && i=$((i + 1)); done
+	set -- $(printf '%s\n' "$@" | shuf)
+done > "$list"
+nice -n 19 magick montage @"$list" -tile ${cols}x${rows} -geometry 160x160+0+0 -background black miff:- 2>/dev/null |
+	nice -n 19 magick - -modulate 75,85 \
+		\( -size 2560x1440 radial-gradient:"gray(100%)"-"gray(18%)" \) \
+		-compose multiply -composite -quality 90 "$OUT.tmp.jpg"
+new=0; [ -e "$OUT" ] || new=1
+mv -f "$OUT.tmp.jpg" "$OUT"
+[ $new = 1 ] && quickshell -c coil ipc call wallpaper rescan >/dev/null 2>&1 || true

@@ -36,6 +36,7 @@ ShellRoot {
     LazyLoader { active: Music.diskOpen;   MusicDisk {} }
     LazyLoader { active: Music.eqOpen;     MusicEq {} }
     LazyLoader { active: Music.lyricsOpen; MusicLyrics {} }
+    LazyLoader { active: Music.cardOpen;   ShareCard {} }
 
     Component.onCompleted: {
         // touch singletons so they start immediately
@@ -44,6 +45,7 @@ ShellRoot {
         OpenRC.systemServices;
         Eq.enabled;   // restores the equalizer if it was on
         MusicPalette.accent;   // keeps cava in the wallpaper colours
-        Fx.pulse;              // music effects (visualizer, pulsing borders)
+        Fx.pulse;              // music effects (visualizer, pulsing borders, …)
+        Daylight.dim;
     }
 }

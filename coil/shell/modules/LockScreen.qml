@@ -28,7 +28,7 @@ Item {
         blur: 1.0
         blurMax: 64
         saturation: 0.15
-        layer.enabled: Theme.wallTint > 0.001      // song colours on a black-and-white wallpaper
+        layer.enabled: Theme.wallTint > 0.001 || Daylight.active   // song colours / time of day
         layer.effect: WallTint {}
     }
     Rectangle {

@@ -22,19 +22,21 @@ Singleton {
     property bool eqOpen: false
     property bool lyricsOpen: false
     property bool onLock: false          // the lock screen shows the disc + lyrics too
-    readonly property bool wantLyrics: lyricsOpen || onLock
+    property bool cardOpen: false        // share card (SUPER+ALT+N)
+    readonly property bool wantLyrics: lyricsOpen || onLock || cardOpen || (Fx.lyrics && playing)
 
     function toggle(name) {
         if (name === "disk") diskOpen = !diskOpen;
         else if (name === "eq") eqOpen = !eqOpen;
         else if (name === "lyrics") lyricsOpen = !lyricsOpen;
+        else if (name === "card") cardOpen = !cardOpen;
     }
 
     // Mpris position isn't pushed to us; poll it while something needs it.
     Timer {
         interval: 200
         repeat: true
-        running: root.player !== null && (root.wantLyrics || root.diskOpen)
+        running: root.player !== null && (root.wantLyrics || root.diskOpen || (Fx.crossfade && root.playing))
         onTriggered: {
             root.player.positionChanged();
             root.position = root.player.position;

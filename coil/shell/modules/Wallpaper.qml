@@ -54,10 +54,11 @@ PanelWindow {
     Component.onCompleted: change(Walls.current)
 
     // both images, recoloured with the song on black-and-white wallpapers
+    // and graded by the time of day
     Item {
         id: scene
         anchors.fill: parent
-        layer.enabled: Theme.wallTint > 0.001
+        layer.enabled: Theme.wallTint > 0.001 || Daylight.active
         layer.effect: WallTint {}
 
         // ── settled image ───────────────────────────────────────
@@ -117,6 +118,10 @@ PanelWindow {
         }
     }
 
+    // grain + dust on black-and-white wallpapers (Fx.living)
+    Living {}
+    // the current lyric line (Fx.lyrics)
+    DesktopLyrics {}
     // music visualizer along the bottom edge (Fx.visualizer)
     Visualizer {}
 

@@ -45,7 +45,14 @@ Item {
                 border.width: isActive || isOcc ? 0 : 1.5
                 border.color: Theme.muted
                 Behavior on width { NumberAnimation { duration: Theme.anim; easing.type: Easing.OutBack } }
-                Behavior on color { ColorAnimation { duration: Theme.anim } }
+                Behavior on color { ColorAnimation { duration: Theme.animSlow } }
+
+                // bounce with the music (Fx.bounce): the head hops on the kick,
+                // the other dots each follow their own slice of the spectrum
+                readonly property real level: !Fx.bounce || !Fx.bars.length ? 0
+                    : isActive ? Fx.kick : (Fx.bars[(index * 5 + 2) % Fx.count] ?? 0)
+                scale: 1 + level * (isActive ? 0.14 : 0.3)
+                transform: Translate { y: -seg.level * (seg.isActive ? 3 : 2) }
 
                 // fang / eye on the head
                 Rectangle {

@@ -26,7 +26,17 @@ own design and code.
   - **song colours** (`SUPER+ALT+T`): while music plays, the whole theme (bar, borders, kitty, Wofi, cava) follows the cover art, then fades back to the wallpaper. Black-and-white wallpapers get recoloured with the song too (a gradient map, `shell/shaders/tint.frag`)
   - **wallpaper visualizer** (`SUPER+ALT+G`): bars rise from the bottom of the wallpaper, behind your windows
   - **beat borders** (`SUPER+ALT+P`): the focused window's border flashes on the kick and turns with the beat
-  - all three also have Hub tiles; audio levels come from cava (`share/cava-raw.conf`), which only runs while music plays
+  - **desktop lyrics** (`SUPER+ALT+Y`): the current line floats over the wallpaper, behind your windows
+  - **crossfade**: SoundCloud's stream fades out over a track's last seconds and back in on the next (`bin/coil-fade`; system volume untouched)
+  - **drop zoom**: a small zoom bump when the music suddenly gets much louder
+  - **cover history**: every cover you play is kept (`~/.local/share/coil/covers`), and after 6 they become a collage wallpaper, `coil-history.jpg`
+  - **now-playing card** (`SUPER+ALT+N`): cover, title, artist and the current lyric as a 1080×1350 PNG in `~/Pictures/coil-cards`, copied to the clipboard
+  - **bar bounce**: the workspace dots bounce with the music
+  - audio levels come from cava (`share/cava-raw.conf`), which only runs while music plays
+- **Effects** (Hub → Effects, or `quickshell -c coil ipc call fx toggle <name>`): every effect above, plus
+  - **daylight**: the wallpaper turns golden before sunset, rosy at dusk, cool and dim at night, and pink at dawn, following the night-light hours
+  - **living wallpaper**: film grain and drifting dust on black-and-white wallpapers (GPU shader, `shell/shaders/living.frag`)
+  - **window flash**: new windows pop in with an accent-coloured border flash
 - **Lock screen** (`SUPER+L`): blurred wallpaper, the spinning disc, the current lyric line, and media controls. It unlocks through PAM. `quickshell -c coil ipc call lock preview` shows it in a window. If the shell ever crashes while locked, switch to a TTY (`Ctrl+Alt+F2`), log in, run `WAYLAND_DISPLAY=wayland-1 hyprlock`, then switch back to the desktop's TTY
 
 ## Install

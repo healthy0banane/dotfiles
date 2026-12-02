@@ -1,0 +1,30 @@
+#!/bin/sh
+# coil-fade out|in SECONDS — fade the browser's audio stream (SoundCloud)
+# down to a whisper or back up to full. Used by Coil's crossfade (Fx.qml).
+# Only the browser's own stream changes; the system volume is untouched.
+set -eu
+dir="${XDG_RUNTIME_DIR:-/tmp}/coil"; mkdir -p "$dir"
+# one fade at a time: a new one cancels the old
+[ -f "$dir/fade.pid" ] && kill "$(cat "$dir/fade.pid")" 2>/dev/null || true
+echo $$ > "$dir/fade.pid"
+
+ids="$(pw-dump 2>/dev/null | jq -r '.[] | select(.info.props."media.class" == "Stream/Output/Audio")
+    | select(((.info.props."application.name" // "") + " " + (.info.props."application.process.binary" // "")) | test("brave|chrom"; "i"))
+    | .id')"
+[ -n "$ids" ] || exit 0
+
+lo=0.12; steps=12
+case "${1:-}" in
+	out) from=1; to=$lo ;;
+	in)  from=$lo; to=1 ;;
+	*)   echo "usage: coil-fade out|in SECONDS" >&2; exit 2 ;;
+esac
+pause="$(awk -v s="${2:-1.5}" -v n=$steps 'BEGIN { printf "%.3f", s / n }')"
+i=1
+while [ $i -le $steps ]; do
+	v="$(awk -v a=$from -v b=$to -v i=$i -v n=$steps 'BEGIN { t = i / n; printf "%.3f", a + (b - a) * t * t * (3 - 2 * t) }')"
+	for id in $ids; do wpctl set-volume "$id" "$v" 2>/dev/null || true; done
+	sleep "$pause"
+	i=$((i + 1))
+done
+rm -f "$dir/fade.pid"
