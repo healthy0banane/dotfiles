@@ -88,28 +88,11 @@ Singleton {
         };
     }
 
-    // cava bars: 2–4 wallpaper colours dark → light; grey wallpapers get a ramp of the accent
-    function cavaGradient(colors, accent) {
-        let cs = (colors || []).filter(c => c.hslLightness > 0.12 && c.hslLightness < 0.97);
-        const vivid = cs.filter(c => c.hslSaturation > 0.25);
-        if (vivid.length >= 2) cs = vivid;
-        cs = cs.map(c => Qt.hsla(Math.max(0, c.hslHue), c.hslSaturation,
-                                 Math.max(0.4, Math.min(0.85, c.hslLightness)), 1));
-        cs.sort((a, b) => a.hslLightness - b.hslLightness);
-        const out = [];
-        for (const c of cs) {
-            const near = out.some(o => Math.abs(o.r - c.r) + Math.abs(o.g - c.g) + Math.abs(o.b - c.b) < 0.18);
-            if (!near) out.push(c);
-        }
-        let picked = out;
-        const spread = out.length ? out[out.length - 1].hslLightness - out[0].hslLightness : 0;
-        if (out.length < 2 || (vivid.length < 2 && spread < 0.3)) {
-            const h = Math.max(0, accent.hslHue), s = accent.hslSaturation;
-            picked = [Qt.hsla(h, s, 0.38, 1), Qt.hsla(h, s, 0.62, 1), Qt.hsla(h, s, Math.max(0.85, accent.hslLightness), 1)];
-        } else if (out.length > 4) {
-            picked = [0, 1, 2, 3].map(i => out[Math.round(i * (out.length - 1) / 3)]);
-        }
-        return picked.map(c => hex(c));
+    // cava bars: shades of the accent, dark at the bottom → light at the top,
+    // so they match the rest of the theme (grey → white for black-and-white wallpapers)
+    function cavaGradient(accent) {
+        const h = Math.max(0, accent.hslHue), s = accent.hslSaturation;
+        return [0.28, 0.42, 0.58, 0.74, 0.86].map(l => hex(Qt.hsla(h, s, l, 1)));
     }
     function hex(c) {
         if (typeof c === "string") c = Qt.color(c);
@@ -128,7 +111,7 @@ Singleton {
         subtext: hex(colorful ? tint(0.68, 0.14)  : "#a0a0a0"),
         accent:  hex(colorful ? scheme.accent  : "#ffffff"),
         accent2: hex(colorful ? scheme.accent2 : "#bbbbbb"),
-        cava:    cavaGradient(wallQ.colors, colorful ? scheme.accent : Qt.color("#ffffff"))
+        cava:    cavaGradient(colorful ? scheme.accent : Qt.color("#ffffff"))
     })
     onExportedChanged: if (exported) pushLater.restart()
     Component.onCompleted: if (exported) pushLater.restart()

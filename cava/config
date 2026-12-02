@@ -11,7 +11,7 @@ method = pipewire
 source = auto
 
 [output]
-method = ncurses
+method = noncurses   # draws colours directly; ncurses borrows kitty palette slots, which kitty resets on theme reload
 
 [color]
 gradient = 1
