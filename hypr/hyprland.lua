@@ -378,6 +378,7 @@ hl.bind(mainMod .. " + ALT + B", hl.dsp.exec_cmd("kitty btop"), { description = 
 hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("kitty /home/healthy/.local/bin/cmatrix-auto"), { description = "Rice: cmatrix" })
 hl.bind(mainMod .. " + ALT + C", hl.dsp.exec_cmd("kitty tty-clock -c -s -C 7"), { description = "Rice: tty-clock" })
 hl.bind(mainMod .. " + ALT + A", hl.dsp.exec_cmd("/home/healthy/.local/bin/rice-all"), { description = "Rice: rice-all" })
+hl.bind(mainMod .. " + ALT + V", hl.dsp.exec_cmd("kitty --title cava cava"), { description = "Rice: cava visualizer" })
 
 -- ===== autostart (runs once Hyprland is fully started) =====
 hl.on("hyprland.start", function ()
@@ -403,3 +404,15 @@ hl.config({
 
 -- Claude Code in a terminal, started in ~/dotfiles
 hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("kitty --directory /home/healthy/dotfiles /home/healthy/.local/bin/claude"), { description = "Apps: Claude Code" })
+
+-- BEGIN soundcloud-app
+-- SoundCloud as a Brave app window (~/.local/bin/soundcloud).
+-- Media keys: XF86AudioPlay/Next/Prev are already bound to playerctl above.
+hl.bind(mainMod .. " + ALT + S", hl.dsp.exec_cmd("~/.local/bin/soundcloud"), { description = "Apps: SoundCloud" })
+-- Brave reuses its running instance, so the window class is Brave's app id, not --class.
+hl.window_rule({
+    name   = "soundcloud-solid",
+    match  = { class = "^(soundcloud|brave-soundcloud\\.com__-Default)$" },
+    opaque = true,
+})
+-- END soundcloud-app
