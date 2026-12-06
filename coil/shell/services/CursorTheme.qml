@@ -3,13 +3,13 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// The mouse pointer is the Gentoo logo (bin/coil-cursor), painted in the theme
+// The mouse pointer is the CachyOS logo (bin/coil-cursor), painted in the theme
 // colour: it follows the song while music plays and the wallpaper otherwise.
-// Black-and-white themes get Gentoo's own lavender.
+// Black-and-white themes get CachyOS cyan.
 Singleton {
     id: root
     readonly property color colour: {
-        if (!Theme.colorful) return "#b4a7f5";
+        if (!Theme.colorful) return "#00ccff";
         const c = Theme.accentTarget;      // bright and saturated enough to spot anywhere
         return Qt.hsla(Math.max(0, c.hslHue), Math.max(0.55, c.hslSaturation), Math.min(0.78, Math.max(0.62, c.hslLightness)), 1);
     }

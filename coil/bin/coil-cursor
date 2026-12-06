@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""coil-cursor — the mouse pointer is the Gentoo logo, in any colour.
+"""coil-cursor — the mouse pointer is the CachyOS logo, in any colour.
 
     coil-cursor '#ff6b9d'      paint it and make Hyprland use it
     coil-cursor                the last colour again (e.g. at login)
 
-Builds a tiny XCursor theme in ~/.icons/coil-gentoo-{a,b}: only the
+Builds a tiny XCursor theme in ~/.icons/coil-cachyos-{a,b}: only the
 arrow is replaced, every other shape (text, hand, resize, …) is inherited from
 breeze_cursors. The two copies are swapped on each change so Hyprland reloads.
 The shell calls this whenever the theme colour changes (services/CursorTheme.qml).
@@ -12,20 +12,42 @@ The shell calls this whenever the theme colour changes (services/CursorTheme.qml
 import os, re, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-LOGO = os.path.join(HERE, "..", "share", "gentoo.svg")
+# the logo from cachyos-settings if present, else the copy in this repo
+LOGO = next(p for p in ("/usr/share/icons/cachyos.svg", os.path.join(HERE, "..", "share", "cachyos.svg"))
+            if os.path.exists(p))
 ICONS = os.path.expanduser("~/.icons")    # Hyprland doesn't look in ~/.local/share/icons
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "coil", "cursor")
 SIZES = (24, 32, 48, 64)                 # nominal sizes; 1×–2.5× scaling
-HOT = 4 / 27                             # hotspot: the logo's top-left
+VIEW = (-1, -1, 66, 66)                  # logo viewBox is 0 0 64 64, plus room for the outline
+HOT = ((14.6 - VIEW[0]) / VIEW[2], (9.5 - VIEW[1]) / VIEW[3])   # hotspot: top-left corner of the "C"
 INHERIT = "breeze_cursors"
 ARROW = ("left_ptr", "default", "arrow", "top_left_arrow", "left_arrow")
 SIZE = os.environ.get("XCURSOR_SIZE", "24")
 
-def svg(colour):
-    d = re.search(r' d="([^"]+)"', open(LOGO).read()).group(1)
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.5 -1.5 27 27">
-<path d="{d}" fill="#151515" stroke="#151515" stroke-width="2.2" stroke-linejoin="round"/>
-<path d="{d}" fill="{colour}"/></svg>'''.encode()
+OUTLINE = 2.4                            # dark outline width, in logo units (64 = full width)
+
+def svg():
+    """The logo placed in VIEW, as it comes (colours are replaced in png())."""
+    logo = open(LOGO).read()
+    logo = logo[logo.index("<svg"):]                       # drop the <?xml ?> header
+    logo = re.sub(r'\s(width|height)="[^"]*"', "", logo, count=2)
+    x, y, w, h = VIEW
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}">'
+            + logo.replace("<svg", '<svg x="0" y="0" width="64" height="64"', 1) + "</svg>").encode()
+
+def png(src, colour, size):
+    """The logo's silhouette in one colour with a dark round outline, drawn
+    at 4x and scaled down so the edges stay smooth."""
+    big = size * 4
+    raw = subprocess.run(["rsvg-convert", "-w", str(big), "-h", str(big)], input=src,
+                         capture_output=True, check=True).stdout
+    r = max(1, round(big * OUTLINE / VIEW[2]))
+    return subprocess.run(["magick", "png:-", "-alpha", "extract", "-write", "mpr:a", "+delete",
+                           "(", "mpr:a", "-morphology", "Dilate", f"Disk:{r}",
+                                "-background", "#151515", "-alpha", "shape", ")",
+                           "(", "mpr:a", "-background", colour, "-alpha", "shape", ")",
+                           "-composite", "-resize", f"{size}x{size}", "png:-"],
+                          input=raw, capture_output=True, check=True).stdout
 
 def argb(png, size):
     """Premultiplied little-endian ARGB, as XCursor wants it."""
@@ -38,13 +60,12 @@ def argb(png, size):
     return bytes(out)
 
 def xcursor(colour):
-    src = svg(colour)
+    src = svg()
     images = []
     for s in SIZES:
-        png = subprocess.run(["rsvg-convert", "-w", str(s), "-h", str(s)], input=src,
-                             capture_output=True, check=True).stdout
-        hot = round(s * HOT)
-        images.append(struct.pack("<9I", 36, 0xfffd0002, s, 1, s, s, hot, hot, 0) + argb(png, s))
+        img = png(src, colour, s)
+        hx, hy = round(s * HOT[0]), round(s * HOT[1])
+        images.append(struct.pack("<9I", 36, 0xfffd0002, s, 1, s, s, hx, hy, 0) + argb(img, s))
     head = 16 + 12 * len(images)
     toc, pos = b"", head
     for s, img in zip(SIZES, images):
@@ -58,31 +79,31 @@ def main():
         colour = sys.argv[1]
     else:
         try: colour = open(STATE).read().split()[0]
-        except (OSError, IndexError): colour = "#a594f9"
+        except (OSError, IndexError): colour = "#00ccff"
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
         sys.exit(f"not a colour: {colour}")
     try: last = open(STATE).read().split()
     except OSError: last = []
     slot = "b" if len(last) > 1 and last[1] == "a" else "a"
 
-    theme = os.path.join(ICONS, "coil-gentoo-" + slot)
+    theme = os.path.join(ICONS, "coil-cachyos-" + slot)
     cursors = os.path.join(theme, "cursors")
     os.makedirs(cursors, exist_ok=True)
     with open(os.path.join(theme, "index.theme"), "w") as f:
-        f.write(f"[Icon Theme]\nName=coil-gentoo-{slot}\nComment=Gentoo pointer by Coil\nInherits={INHERIT}\n")
+        f.write(f"[Icon Theme]\nName=coil-cachyos-{slot}\nComment=CachyOS pointer by Coil\nInherits={INHERIT}\n")
     data = xcursor(colour)
     for name in ARROW:
         tmp = os.path.join(cursors, "." + name)
         with open(tmp, "wb") as f: f.write(data)
         os.replace(tmp, os.path.join(cursors, name))
-    # a stable name for apps that read the theme at start (XCURSOR_THEME=coil-gentoo)
-    link = os.path.join(ICONS, "coil-gentoo")
+    # a stable name for apps that read the theme at start (XCURSOR_THEME=coil-cachyos)
+    link = os.path.join(ICONS, "coil-cachyos")
     tmp = link + ".new"
     if os.path.lexists(tmp): os.remove(tmp)
-    os.symlink("coil-gentoo-" + slot, tmp)
+    os.symlink("coil-cachyos-" + slot, tmp)
     os.replace(tmp, link)
 
-    subprocess.run(["hyprctl", "setcursor", "coil-gentoo-" + slot, SIZE], capture_output=True)
+    subprocess.run(["hyprctl", "setcursor", "coil-cachyos-" + slot, SIZE], capture_output=True)
     with open(STATE, "w") as f: f.write(f"{colour} {slot}\n")
 
 if __name__ == "__main__":
