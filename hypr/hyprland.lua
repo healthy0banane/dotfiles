@@ -384,6 +384,10 @@ hl.bind(mainMod .. " + ALT + V", hl.dsp.exec_cmd("kitty --title cava cava"), { d
 -- ===== autostart (runs once Hyprland is fully started) =====
 hl.on("hyprland.start", function ()
   -- (PipeWire is started by systemd --user on CachyOS)
+  -- give systemd/dbus services (portals, coil) the session env
+  hl.exec_cmd("dbus-update-activation-environment --systemd --all")
+  -- let root GUI apps (gparted, etc.) open on Wayland/Xwayland
+  hl.exec_cmd("xhost +SI:localuser:root")
   -- Coil shell (bar, notifications, wallpaper); falls back to the old setup
   -- if quickshell isn't installed yet
   hl.exec_cmd("command -v quickshell >/dev/null && $HOME/.local/bin/coild start || { mako & waybar & }")
