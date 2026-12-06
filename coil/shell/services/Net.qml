@@ -3,7 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// NetworkManager via nmcli (you run NetworkManager under OpenRC).
+// NetworkManager via nmcli.
 Singleton {
     id: root
 

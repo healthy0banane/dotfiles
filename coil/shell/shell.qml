@@ -1,7 +1,7 @@
 //@ pragma UseQApplication
 //@ pragma Env QS_NO_RELOAD_POPUP=1
 
-// Coil — a Quickshell desktop shell for Hyprland, run by OpenRC.
+// Coil — a Quickshell desktop shell for Hyprland, run by Systemd.
 import QtQuick
 import Quickshell
 import qs.services
@@ -46,7 +46,7 @@ ShellRoot {
         // touch singletons so they start immediately
         Notifs.count;
         NightLight.enabled;
-        OpenRC.systemServices;
+        Systemd.systemServices;
         Eq.enabled;   // restores the equalizer if it was on
         MusicPalette.accent;   // keeps cava in the wallpaper colours
         Fx.pulse;              // music effects (visualizer, pulsing borders, …)

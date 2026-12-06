@@ -40,12 +40,12 @@ PanelWindow {
         }
         Island { Workspaces { screen: bar.screen } }
         Island {
-            visible: OpenRC.crashedCount > 0 || OpenRC.userServices.length > 0
+            visible: Systemd.crashedCount > 0 || Systemd.userServices.length > 0
             padding: 6
             Chip {
-                glyph: OpenRC.crashedCount > 0 ? "⚠" : "⚙"
-                label: OpenRC.crashedCount > 0 ? OpenRC.crashedCount + " crashed" : "rc " + OpenRC.userStarted
-                tint: OpenRC.crashedCount > 0 ? Theme.danger : Theme.subtext
+                glyph: Systemd.crashedCount > 0 ? "⚠" : "⚙"
+                label: Systemd.crashedCount > 0 ? Systemd.crashedCount + " crashed" : "svc " + Systemd.userStarted
+                tint: Systemd.crashedCount > 0 ? Theme.danger : Theme.subtext
                 active: Panels.open === "services"
                 onClicked: Panels.toggle("services")
             }

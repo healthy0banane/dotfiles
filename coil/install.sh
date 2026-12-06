@@ -1,5 +1,5 @@
 #!/bin/sh
-# Coil installer — Gentoo + OpenRC only. Symlinks everything so edits in
+# Coil installer — CachyOS / Arch + systemd. Symlinks everything so edits in
 # this repo take effect immediately (quickshell hot-reloads).
 set -eu
 
@@ -11,26 +11,27 @@ say()  { printf '\033[1;32m::\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
-[ -x /sbin/openrc-run ] || command -v openrc-run >/dev/null || die "Coil requires OpenRC."
-[ -d /run/systemd/system ] && die "systemd detected — Coil is OpenRC only."
-rc-status --user >/dev/null 2>&1 || die "OpenRC user services unavailable (need openrc >= 0.60 and XDG_RUNTIME_DIR)."
+[ -d /run/systemd/system ] || die "Coil (this branch) needs systemd."
+systemctl --user show-environment >/dev/null 2>&1 || die "systemd user manager unavailable (XDG_RUNTIME_DIR unset?)."
 
 # ── dependencies ────────────────────────────────────────────
 missing=""
 need() { command -v "$1" >/dev/null 2>&1 || missing="$missing $2"; }
-need quickshell  gui-apps/quickshell      # ::guru
-need hyprsunset  gui-apps/hyprsunset      # ::guru / ::hyproverlay
-need nmcli       net-misc/networkmanager
-need pkexec      sys-auth/polkit
-need loginctl    sys-auth/elogind
+need quickshell    quickshell
+need hyprsunset    hyprsunset
+need nmcli         networkmanager
+need pkexec        polkit
+need magick        imagemagick
+need rsvg-convert  librsvg
+need notify-send   libnotify
+need wf-recorder   wf-recorder
 if [ -n "$missing" ]; then
 	warn "missing packages:$missing"
-	echo "   install with:  sudo emerge -av$missing"
-	echo "   (quickshell is in ::guru — 'eselect repository enable guru && emaint sync -r guru')"
+	echo "   install with:  sudo pacman -S --needed$missing"
 fi
 
 # ── files ───────────────────────────────────────────────────
-mkdir -p "$CFG/quickshell" "$CFG/rc/init.d" "$CFG/rc/conf.d" "$BIN" "$CFG/hypr" \
+mkdir -p "$CFG/quickshell" "$CFG/systemd/user" "$CFG/coil" "$BIN" "$CFG/hypr" \
          "${XDG_STATE_HOME:-$HOME/.local/state}/coil"
 
 link() { # src dst
@@ -38,8 +39,8 @@ link() { # src dst
 	ln -sfn "$1" "$2"; say "linked $2"
 }
 link "$HERE/shell"                        "$CFG/quickshell/coil"
-link "$HERE/openrc/init.d/coil"           "$CFG/rc/init.d/coil"
-link "$HERE/openrc/init.d/coil-nightlight" "$CFG/rc/init.d/coil-nightlight"
+link "$HERE/systemd/coil.service"            "$CFG/systemd/user/coil.service"
+link "$HERE/systemd/coil-nightlight.service" "$CFG/systemd/user/coil-nightlight.service"
 link "$HERE/bin/coild"                    "$BIN/coild"
 link "$HERE/bin/coil-eq"                  "$BIN/coil-eq"
 link "$HERE/bin/coil-lyrics"              "$BIN/coil-lyrics"
@@ -52,13 +53,14 @@ link "$HERE/bin/coil-clip"                 "$BIN/coil-clip"
 link "$HERE/bin/coil-record"               "$BIN/coil-record"
 link "$HERE/bin/coil-cursor"               "$BIN/coil-cursor"
 link "$HERE/hypr/coil.lua"                "$CFG/hypr/coil.lua"
-# conf.d is user-tunable: copy once, never overwrite
-for f in coil coil-nightlight; do
-	[ -e "$CFG/rc/conf.d/$f" ] || { cp "$HERE/openrc/conf.d/$f" "$CFG/rc/conf.d/$f"; say "created rc/conf.d/$f"; }
+# config is user-tunable: copy once, never overwrite
+for f in coil.conf nightlight.conf; do
+	[ -e "$CFG/coil/$f" ] || { cp "$HERE/systemd/$f" "$CFG/coil/$f"; say "created coil/$f"; }
 done
-chmod +x "$HERE/openrc/init.d/"* "$HERE/bin/"*
+chmod +x "$HERE/bin/"*
+systemctl --user daemon-reload && say "systemd --user reloaded"
 
-case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not in PATH — add it in ~/.bash_profile";; esac
+case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not in PATH — add it to your shell profile";; esac
 
 cat <<EOF
 

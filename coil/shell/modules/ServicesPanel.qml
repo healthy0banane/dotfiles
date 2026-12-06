@@ -4,7 +4,7 @@ import Quickshell
 import qs.services
 import qs.components
 
-// OpenRC service manager — the thing that makes Coil an OpenRC shell.
+// systemd service manager panel (system + user units).
 // User services are controlled directly; system services go through pkexec.
 Overlay {
     id: root
@@ -17,30 +17,30 @@ Overlay {
     property string filter: "all"    // all | started | crashed | default
     property string search: ""
 
-    onShownChanged: if (shown) { OpenRC.refresh(); field.text = ""; field.forceActiveFocus(); }
+    onShownChanged: if (shown) { Systemd.refresh(); field.text = ""; field.forceActiveFocus(); }
 
     readonly property var rows: {
         let src;
         if (scope === "user") {
             // merge every installed user script with its status
             const st = {};
-            for (const s of OpenRC.userServices) st[s.name] = s.state;
-            const names = new Set([...OpenRC.userAvailable, ...Object.keys(st)]);
+            for (const s of Systemd.userServices) st[s.name] = s.state;
+            const names = new Set([...Systemd.userAvailable, ...Object.keys(st)]);
             src = [...names].sort().map(n => ({ name: n, state: st[n] || "stopped" }));
         } else {
-            src = OpenRC.systemServices.map(s => OpenRC.crashed.includes(s.name) ? { name: s.name, state: "crashed" } : s);
+            src = Systemd.systemServices.map(s => Systemd.crashed.includes(s.name) ? { name: s.name, state: "crashed" } : s);
         }
         return src.filter(s =>
             (filter === "all"
              || (filter === "started" && s.state === "started")
              || (filter === "crashed" && s.state === "crashed")
-             || (filter === "default" && OpenRC.defaultRunlevel.includes(s.name)))
+             || (filter === "enabled" && Systemd.defaultRunlevel.includes(s.name)))
             && (!search || s.name.includes(search.toLowerCase())));
     }
 
     function act(name, action) {
-        if (scope === "user") OpenRC.userAction(name, action);
-        else OpenRC.systemAction(name, action);
+        if (scope === "user") Systemd.userAction(name, action);
+        else Systemd.systemAction(name, action);
     }
 
     ColumnLayout {
@@ -54,12 +54,12 @@ Overlay {
             Txt { text: "⚙"; font.family: Theme.symbols; font.pixelSize: 22; color: Theme.accent }
             Column {
                 Layout.fillWidth: true
-                Txt { text: "OpenRC"; font.pixelSize: 18; font.bold: true }
+                Txt { text: "systemd"; font.pixelSize: 18; font.bold: true }
                 Txt {
-                    text: OpenRC.systemServices.filter(s => s.state === "started").length + " system up · "
-                          + OpenRC.userStarted + " user up · "
-                          + (OpenRC.crashedCount ? OpenRC.crashedCount + " crashed" : "nothing crashed")
-                    color: OpenRC.crashedCount ? Theme.danger : Theme.subtext
+                    text: Systemd.systemServices.filter(s => s.state === "started").length + " system up · "
+                          + Systemd.userStarted + " user up · "
+                          + (Systemd.crashedCount ? Systemd.crashedCount + " crashed" : "nothing crashed")
+                    color: Systemd.crashedCount ? Theme.danger : Theme.subtext
                     font.pixelSize: 11
                 }
             }
@@ -105,12 +105,12 @@ Overlay {
                 }
             }
             Repeater {
-                model: root.scope === "system" ? ["all", "started", "default", "crashed"] : ["all", "started"]
+                model: root.scope === "system" ? ["all", "started", "enabled", "crashed"] : ["all", "started"]
                 delegate: Chip {
                     required property string modelData
                     label: modelData
                     active: root.filter === modelData
-                    tint: modelData === "crashed" && OpenRC.crashedCount ? Theme.danger : (active ? Theme.accent : Theme.subtext)
+                    tint: modelData === "crashed" && Systemd.crashedCount ? Theme.danger : (active ? Theme.accent : Theme.subtext)
                     onClicked: root.filter = modelData
                 }
             }
@@ -143,7 +143,7 @@ Overlay {
 
                     Rectangle {
                         width: 9; height: 9; radius: 5
-                        color: OpenRC.stateColor(row.modelData.state)
+                        color: Systemd.stateColor(row.modelData.state)
                         SequentialAnimation on opacity {
                             running: row.modelData.state === "crashed" || row.modelData.state === "starting"
                             loops: Animation.Infinite
@@ -153,12 +153,12 @@ Overlay {
                     }
                     Txt { text: row.modelData.name; Layout.fillWidth: true }
                     Txt {
-                        visible: root.scope === "system" && OpenRC.defaultRunlevel.includes(row.modelData.name)
-                        text: "default"; color: Theme.muted; font.pixelSize: 10
+                        visible: root.scope === "system" && Systemd.defaultRunlevel.includes(row.modelData.name)
+                        text: "enabled"; color: Theme.muted; font.pixelSize: 10
                     }
                     Txt {
                         text: row.modelData.state
-                        color: OpenRC.stateColor(row.modelData.state)
+                        color: Systemd.stateColor(row.modelData.state)
                         font.pixelSize: 11
                         Layout.preferredWidth: 64
                     }
@@ -187,7 +187,7 @@ Overlay {
 
         Txt {
             Layout.fillWidth: true
-            text: root.scope === "system" ? "system actions ask for your password via polkit (pkexec)" : "user services live in ~/.config/rc/init.d and /etc/user/init.d"
+            text: root.scope === "system" ? "system actions ask for your password via polkit (pkexec)" : "user units live in ~/.config/systemd/user and /usr/lib/systemd/user"
             color: Theme.muted
             font.pixelSize: 10
             horizontalAlignment: Text.AlignHCenter

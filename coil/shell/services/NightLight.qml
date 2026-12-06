@@ -3,8 +3,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Night light is the OpenRC user service `coil-nightlight` (hyprsunset under
-// supervise-daemon). Coil only starts/stops it — and optionally on a schedule.
+// Night light is the systemd user service `coil-nightlight` (hyprsunset).
+// Coil only starts/stops it — and optionally on a schedule.
 Singleton {
     id: root
 
@@ -14,7 +14,7 @@ Singleton {
     property int  endHour: 7
 
     function setEnabled(on) {
-        Quickshell.execDetached(["rc-service", "--user", "coil-nightlight", on ? "start" : "stop"]);
+        Quickshell.execDetached(["systemctl", "--user", on ? "start" : "stop", "coil-nightlight.service"]);
         enabled = on;
         poll.restart();
     }
@@ -28,7 +28,7 @@ Singleton {
 
     Process {
         id: status
-        command: ["rc-service", "--user", "coil-nightlight", "status"]
+        command: ["systemctl", "--user", "is-active", "--quiet", "coil-nightlight.service"]
         onExited: (code) => root.enabled = (code === 0)
     }
     Timer { id: poll; interval: 1200; onTriggered: status.running = true }

@@ -1,0 +1,17 @@
+# Coil night light — hyprsunset as a systemd user service.
+# Temperature is set in ~/.config/coil/nightlight.conf
+
+[Unit]
+Description=Coil night light (hyprsunset)
+Requires=coil.service
+After=coil.service
+PartOf=coil.service
+
+[Service]
+Type=simple
+Environment=COIL_NIGHT_TEMP=4200
+EnvironmentFile=-%h/.config/coil/nightlight.conf
+ExecStartPre=/bin/sh -c '[ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] || { echo "Not inside a Hyprland session." >&2; exit 1; }'
+ExecStart=/usr/bin/hyprsunset -t ${COIL_NIGHT_TEMP}
+Restart=on-failure
+RestartSec=2

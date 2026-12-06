@@ -72,9 +72,9 @@ Overlay {
             Tile {
                 Layout.fillWidth: true
                 glyph: "⚙"
-                title: "OpenRC"
-                sub: OpenRC.crashedCount > 0 ? OpenRC.crashedCount + " crashed" : OpenRC.userStarted + " user svc up"
-                on: OpenRC.crashedCount === 0
+                title: "systemd"
+                sub: Systemd.crashedCount > 0 ? Systemd.crashedCount + " crashed" : Systemd.userStarted + " user svc up"
+                on: Systemd.crashedCount === 0
                 onClicked: Panels.show("services")
             }
             Tile {

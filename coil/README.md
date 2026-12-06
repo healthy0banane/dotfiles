@@ -1,7 +1,7 @@
 # Coil
 
-A Quickshell desktop shell for **Hyprland on Gentoo + OpenRC**. It takes
-inspiration from ilyamiro's Serpantinum, but it is OpenRC-only and uses its
+A Quickshell desktop shell for **Hyprland** (this branch: CachyOS + systemd; `master`: Gentoo + OpenRC). It takes
+inspiration from ilyamiro's Serpantinum, but uses its
 own design and code.
 
 | | Serpantinum | Coil |

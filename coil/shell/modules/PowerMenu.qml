@@ -3,7 +3,7 @@ import Quickshell
 import qs.services
 import qs.components
 
-// Session menu. Uses loginctl (elogind) — no systemd anywhere.
+// Session menu. Uses systemctl (logind).
 Overlay {
     id: root
     panel: "power"
@@ -17,9 +17,9 @@ Overlay {
     readonly property var actions: [
         { id: "lock",     glyph: "⚿", label: "Lock",     cmd: ["sh", "-c", "quickshell -c coil ipc call lock lock || hyprlock"] },
         { id: "logout",   glyph: "⇥", label: "Logout",   cmd: null },
-        { id: "suspend",  glyph: "☾", label: "Suspend",  cmd: ["loginctl", "suspend"] },
-        { id: "reboot",   glyph: "↻", label: "Reboot",   cmd: ["loginctl", "reboot"] },
-        { id: "poweroff", glyph: "⏻", label: "Shutdown", cmd: ["loginctl", "poweroff"] },
+        { id: "suspend",  glyph: "☾", label: "Suspend",  cmd: ["systemctl", "suspend"] },
+        { id: "reboot",   glyph: "↻", label: "Reboot",   cmd: ["systemctl", "reboot"] },
+        { id: "poweroff", glyph: "⏻", label: "Shutdown", cmd: ["systemctl", "poweroff"] },
     ]
 
     onShownChanged: if (shown) { armed = ""; sel = 0; }

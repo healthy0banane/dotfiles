@@ -1,0 +1,29 @@
+# Coil — Quickshell desktop shell, as a systemd user service.
+# Installed to ~/.config/systemd/user/coil.service — managed with `coild` or
+#   systemctl --user {start|stop|restart|reload} coil
+# Tunables: ~/.config/coil/coil.conf
+
+[Unit]
+Description=Coil desktop shell (Quickshell)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service wireplumber.service
+# Coil is the notification daemon; mako would steal the dbus name.
+Conflicts=mako.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=COIL_ARGS= COIL_ICON_THEME=breeze-dark QT_QPA_PLATFORM=wayland
+EnvironmentFile=-%h/.config/coil/coil.conf
+ExecStartPre=/bin/sh -c '[ -n "$WAYLAND_DISPLAY" ] || { echo "WAYLAND_DISPLAY unset - run coild start from inside Hyprland" >&2; exit 1; }'
+ExecStart=/bin/sh -c 'QS_ICON_THEME="$COIL_ICON_THEME" exec /usr/bin/quickshell -c coil $COIL_ARGS'
+# quickshell hot-reloads on file change; touching the root forces it.
+ExecReload=/usr/bin/touch %h/.config/quickshell/coil/shell.qml
+Restart=on-failure
+RestartSec=2
+StandardOutput=append:%h/.local/state/coil/coil.log
+StandardError=inherit
+
+[Install]
+WantedBy=graphical-session.target
