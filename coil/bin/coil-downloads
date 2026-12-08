@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""coil-downloads — keeps ~/Downloads tidy.
+
+  coil-downloads sort [--dry-run]   move finished downloads into folders by type
+  coil-downloads watch              sort every few seconds (the OpenRC service)
+  coil-downloads undo [N | PATH]    put the last N moved files (or one sorted file) back
+  coil-downloads recent             last moves, as JSON
+  coil-downloads old [DAYS]         sorted files not touched for DAYS (30), as JSON
+  coil-downloads trash PATH...      move files to the Trash (recoverable)
+  coil-downloads status             counts and settings, as JSON
+
+Only files directly in ~/Downloads are moved, into folders inside ~/Downloads
+(Images, Videos, Audio, Documents, Archives, Programs, Code, Other). Files that
+are still downloading, hidden files and folders are left alone. Nothing is
+ever deleted: `trash` uses `gio trash`, and only on files inside ~/Downloads.
+Settings: ~/.local/state/coil/downloads-settings.json ({"auto": true, "old_days": 30}).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+
+
+def downloads_dir():
+    if os.environ.get("COIL_DOWNLOADS_DIR"):
+        return os.environ["COIL_DOWNLOADS_DIR"]
+    try:
+        d = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        d = ""
+    return d if d and d != HOME and os.path.isdir(d) else os.path.join(HOME, "Downloads")
+
+
+DL = os.path.realpath(downloads_dir())
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "coil")
+LOG = os.path.join(STATE_DIR, "downloads.json")
+SETTINGS = os.path.join(STATE_DIR, "downloads-settings.json")
+
+CATEGORIES = {
+    "Images":    "png jpg jpeg gif webp bmp svg tif tiff heic heif avif ico psd xcf kra",
+    "Videos":    "mp4 mkv webm mov avi m4v wmv flv mpg mpeg",
+    "Audio":     "mp3 flac wav ogg opus m4a aac wma mid midi",
+    "Documents": "pdf doc docx odt rtf txt md xls xlsx ods csv ppt pptx odp epub mobi djvu tex",
+    "Archives":  "zip rar 7z tar gz tgz bz2 tbz xz txz zst tzst lz4 cab iso img",
+    "Programs":  "deb rpm appimage exe msi jar flatpakref apk dmg pkg run",
+    "Code":      "py js ts json yaml yml toml xml html css sh lua c cpp h rs go java kt qml patch diff ebuild",
+    "Fonts":     "ttf otf woff woff2",
+    "Torrents":  "torrent",
+}
+EXT = {e: cat for cat, exts in CATEGORIES.items() for e in exts.split()}
+FOLDERS = list(CATEGORIES) + ["Other"]
+PARTIAL = (".part", ".crdownload", ".download", ".tmp", ".partial", ".opdownload", ".!qb", ".aria2")
+SETTLE = 20          # seconds a file must stay unchanged before it counts as finished
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def settings():
+    s = {"auto": True, "old_days": 30, "keep": []}
+    s.update(load(SETTINGS, {}))
+    return s
+
+
+def category(name):
+    low = name.lower()
+    for double in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"):
+        if low.endswith(double):
+            return "Archives"
+    return EXT.get(low.rsplit(".", 1)[-1] if "." in low else "", "Other")
+
+
+def is_open(path):
+    """True if any of my processes has the file open (a download still writing it)."""
+    for fd_dir in os.listdir("/proc"):
+        if not fd_dir.isdigit():
+            continue
+        try:
+            for fd in os.listdir(f"/proc/{fd_dir}/fd"):
+                if os.readlink(f"/proc/{fd_dir}/fd/{fd}") == path:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def candidates():
+    now = time.time()
+    out = []
+    keep = set(settings()["keep"])            # put back with undo: leave them where they are
+    for name in sorted(os.listdir(DL)):
+        p = os.path.join(DL, name)
+        if name.startswith(".") or name in keep or not os.path.isfile(p) or os.path.islink(p):
+            continue
+        if name.lower().endswith(PARTIAL):
+            continue
+        # a browser's partial file next to it means it's still downloading
+        if any(os.path.exists(p + s) for s in PARTIAL):
+            continue
+        if now - os.path.getmtime(p) < SETTLE:
+            continue
+        out.append(p)
+    return out
+
+
+def free_name(folder, name):
+    dest = os.path.join(folder, name)
+    if not os.path.exists(dest):
+        return dest
+    stem, dot, ext = name.rpartition(".")
+    if not dot or not stem:
+        stem, ext = name, ""
+    i = 2
+    while True:
+        dest = os.path.join(folder, f"{stem} ({i})" + (f".{ext}" if ext else ""))
+        if not os.path.exists(dest):
+            return dest
+        i += 1
+
+
+def sort(dry=False):
+    moves = []
+    files = candidates()
+    for p in files:
+        if is_open(p):
+            continue
+        cat = category(os.path.basename(p))
+        folder = os.path.join(DL, cat)
+        dest = free_name(folder, os.path.basename(p))
+        moves.append({"from": p, "to": dest, "cat": cat, "time": int(time.time())})
+        if not dry:
+            os.makedirs(folder, exist_ok=True)
+            shutil.move(p, dest)
+    if moves and not dry:
+        log = load(LOG, [])
+        log = (log + moves)[-300:]
+        save(LOG, log)
+    return moves
+
+
+def summary(moves):
+    by = {}
+    for m in moves:
+        by[m["cat"]] = by.get(m["cat"], 0) + 1
+    return ", ".join(f"{n} → {c}" for c, n in sorted(by.items(), key=lambda x: -x[1]))
+
+
+def notify(title, body):
+    subprocess.run(["notify-send", "-a", "Downloads", "-i", "folder-download", title, body],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def undo(n=1, path=None):
+    log = load(LOG, [])
+    done = []
+    pick = [m for m in log if m["to"] == path] if path else (log[-n:] if n else [])
+    for m in reversed(pick):
+        if os.path.exists(m["to"]) and not os.path.exists(m["from"]):
+            shutil.move(m["to"], m["from"])
+            done.append(m)
+    save(LOG, [m for m in log if m not in done])
+    if done:
+        s = settings()
+        s["keep"] = (s["keep"] + [os.path.basename(m["from"]) for m in done])[-200:]
+        save(SETTINGS, s)
+    return done
+
+
+def old(days):
+    cutoff = time.time() - days * 86400
+    out = []
+    for cat in FOLDERS:
+        folder = os.path.join(DL, cat)
+        if not os.path.isdir(folder):
+            continue
+        for root, _, files in os.walk(folder):
+            for f in files:
+                p = os.path.join(root, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                last = max(st.st_mtime, st.st_atime if st.st_atime < time.time() else 0)
+                if last < cutoff:
+                    out.append({"path": p, "name": f, "cat": cat, "size": st.st_size,
+                                "days": int((time.time() - last) // 86400)})
+    out.sort(key=lambda x: -x["size"])
+    return out
+
+
+def inside_downloads(p):
+    rp = os.path.realpath(p)
+    return rp.startswith(DL + os.sep) and os.path.isfile(rp)
+
+
+def trash(paths):
+    done, refused = [], []
+    for p in paths:
+        if not inside_downloads(p):
+            refused.append(p)
+            continue
+        if subprocess.run(["gio", "trash", p]).returncode == 0:
+            done.append(p)
+    return done, refused
+
+
+def status():
+    s = settings()
+    counts = {c: len(os.listdir(os.path.join(DL, c))) for c in FOLDERS if os.path.isdir(os.path.join(DL, c))}
+    loose = [os.path.basename(p) for p in candidates()]
+    o = old(s["old_days"])
+    return {"dir": DL, "auto": s["auto"], "old_days": s["old_days"], "folders": counts,
+            "loose": loose, "old_count": len(o), "old_bytes": sum(x["size"] for x in o)}
+
+
+def watch():
+    last_reminder = load(LOG + ".reminder", {}).get("t", 0)
+    while True:
+        s = settings()
+        if s["auto"]:
+            try:
+                moves = sort()
+                if moves:
+                    notify("Downloads sorted", summary(moves))
+            except OSError as e:
+                print("coil-downloads:", e, file=sys.stderr)
+        # once a week: point out old files (never deletes them)
+        if time.time() - last_reminder > 7 * 86400:
+            o = old(s["old_days"])
+            if o:
+                gb = sum(x["size"] for x in o) / 1e9
+                notify("Old downloads", f"{len(o)} files ({gb:.1f} GB) untouched for {s['old_days']}+ days. "
+                       "Review them with SUPER+D.")
+            last_reminder = time.time()
+            save(LOG + ".reminder", {"t": last_reminder})
+        time.sleep(5)
+
+
+def main():
+    a = sys.argv[1:]
+    cmd = a[0] if a else "help"
+    if cmd == "sort":
+        moves = sort(dry="--dry-run" in a)
+        for m in moves:
+            print(("would move " if "--dry-run" in a else "moved ") + os.path.relpath(m["from"], DL) + " → " + os.path.relpath(m["to"], DL))
+        if not moves:
+            print("nothing to sort")
+    elif cmd == "watch":
+        watch()
+    elif cmd == "undo":
+        if len(a) > 1 and not a[1].isdigit():
+            moved = undo(path=a[1])
+        else:
+            moved = undo(int(a[1]) if len(a) > 1 else 1)
+        for m in moved:
+            print("put back", os.path.basename(m["from"]))
+    elif cmd == "recent":
+        json.dump(list(reversed(load(LOG, [])[-50:])), sys.stdout)
+    elif cmd == "old":
+        json.dump(old(int(a[1]) if len(a) > 1 else settings()["old_days"]), sys.stdout)
+    elif cmd == "trash":
+        done, refused = trash(a[1:])
+        json.dump({"trashed": done, "refused": refused}, sys.stdout)
+    elif cmd == "status":
+        json.dump(status(), sys.stdout)
+    elif cmd == "set" and len(a) == 3 and a[1] in ("auto", "old_days"):
+        s = settings()
+        s[a[1]] = a[2] in ("1", "true", "on") if a[1] == "auto" else max(1, int(a[2]))
+        save(SETTINGS, s)
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if cmd in ("help", "-h", "--help") else 2)
+
+
+if __name__ == "__main__":
+    main()

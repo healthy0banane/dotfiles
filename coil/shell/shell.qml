@@ -31,6 +31,7 @@ ShellRoot {
     Settings {}
     GameLauncher {}
     TradingPanel {}
+    DownloadsPanel {}
     Peek {}
     ClipboardPanel {}
     Pet {}

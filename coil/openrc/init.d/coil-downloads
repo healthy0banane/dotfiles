@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Coil download sorter — `coil-downloads watch` under supervise-daemon.
+# Turn sorting off without stopping the service: coil-downloads set auto off
+
+description="Coil download sorter (~/Downloads)"
+
+supervisor="supervise-daemon"
+command="${HOME}/.local/bin/coil-downloads"
+command_args="watch"
+respawn_delay=10
+respawn_max=5
+respawn_period=3600
+
+start_pre() {
+	_envfile="${XDG_RUNTIME_DIR}/coil/session.env"
+	# notify-send needs the session bus
+	[ -r "${_envfile}" ] && { set -a; . "${_envfile}"; set +a; }
+	return 0
+}
