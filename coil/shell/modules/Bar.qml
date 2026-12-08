@@ -116,6 +116,19 @@ PanelWindow {
                 color: Theme.accent
             }
         }
+        // trading bot: today's P/L (click for the dashboard, SUPER+T)
+        Island {
+            visible: Trading.badge && Trading.ok
+            padding: 8
+            border.color: Trading.halted ? Qt.alpha(Theme.danger, 0.7) : Theme.border
+            Chip {
+                glyph: Trading.dayPl > 0 ? "▲" : Trading.dayPl < 0 ? "▼" : "▲"
+                label: (Trading.alert ? "⚠ " : "") + Trading.pct(Trading.dayPct, true)
+                tint: Trading.halted ? Theme.danger
+                    : Trading.dayPl > 0 ? Theme.ok : Trading.dayPl < 0 ? Theme.danger : Theme.subtext
+                onClicked: Panels.toggle("trading")
+            }
+        }
     }
 
     // ── right ─────────────────────────────────────────────

@@ -30,6 +30,7 @@ ShellRoot {
     Keybinds {}
     Settings {}
     GameLauncher {}
+    TradingPanel {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -59,5 +60,6 @@ ShellRoot {
         Daylight.dim;
         Portage.overview;      // Gentoo counts for Settings
         Games.gameMode;        // game library + game mode
+        Trading.available;     // trading bot dashboard + bar badge
     }
 }
