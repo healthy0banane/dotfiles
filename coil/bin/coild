@@ -42,7 +42,7 @@ usage: coild <command>
   log                        follow the shell log
   env                        refresh the session env snapshot only
 
-  launcher | hub | services | power | walls | keys   toggle a panel
+  launcher | hub | services | power | walls | keys | settings   toggle a panel
   nightlight [on|off|auto|toggle]
   wall <file> | wall next
   vol up|down|mute
@@ -67,7 +67,7 @@ case "$cmd" in
 	reload)   rc-service --user "$SVC" reload ;;
 	log)      exec tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/coil/coil.log" ;;
 	env)      write_env; echo "wrote $ENVFILE" ;;
-	launcher|hub|services|power|walls|keys) ipc panel toggle "$cmd" ;;
+	launcher|hub|services|power|walls|keys|settings) ipc panel toggle "$cmd" ;;
 	nightlight) ipc nightlight "${1:-toggle}" ;;
 	wall)     [ "${1:-}" = next ] && ipc wallpaper next || ipc wallpaper set "$(realpath "${1:?file}")" ;;
 	vol)      ipc audio "${1:-mute}" ;;

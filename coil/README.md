@@ -22,6 +22,14 @@ own design and code.
 - **Clipboard history** (`SUPER+SHIFT+V`): the last 80 things you copied, text and images (`bin/coil-clip`, kept in `~/.local/share/coil/clips`). Type to search, Enter copies it back, Del forgets one. Copies that a password manager marks as secret are never saved
 - **Screen recorder** (`SUPER+ALT+R`, again to stop): drag an area (Esc for the whole screen), and the bar shows a red timer; click it to stop. Saves an MP4 and a GIF to `~/Videos/coil` (`bin/coil-record`, needs wf-recorder and slurp)
 - **Services** (`SUPER+O`): OpenRC panel
+- **Settings** (`SUPER+I`): the rice and the system in one window
+  - **Look**: wallpaper, the live palette, transition style, automatic wallpaper changes
+  - **Effects**: every effect below as a tile, night light and its schedule, shell shortcuts
+  - **Gentoo**: last sync, pending changes (`emerge -puDN @world`, on demand), installed / world counts, and one-click **Sync**, **Update everything** and **Clean up**, with live progress in the window
+  - **Packages**: search the repositories, see versions and licence, install / rebuild / remove, and switch **USE flags** (written to `/etc/portage/package.use/zz-coil`, then the package is rebuilt)
+  - **Config files**: pending `._cfg` files with a coloured diff and a warning on files that affect boot or login; **Keep mine** or **Use new**
+  - **News**: read Gentoo news, mark all read
+  - reading needs no privileges; every change opens kitty with the exact command and `sudo` asks for your password there (`bin/coil-portage`). Output is logged to `~/.local/state/coil/portage-job.log`, so progress shows even though `/var/log/emerge.log` is root-only
 - **Notifications**: built-in daemon that replaces mako
 - **Wallpaper**: drawn by Coil itself with a crossfade. Pick one with `SUPER+W`; it reads `~/Pictures/Wallpapers`
 - **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind). Reboot and shutdown need a second press to confirm

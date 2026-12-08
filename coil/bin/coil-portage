@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""coil-portage — Portage side of Coil Settings.
+
+Read-only queries (run as you, print JSON for the shell):
+  coil-portage overview            last sync, counts, news, pending config files
+  coil-portage search TERM         packages whose name matches TERM
+  coil-portage info ATOM           description, versions and USE flags
+  coil-portage updates             what `emerge -uDN @world` would do (slow; cached)
+  coil-portage job                 the current / last root job and its progress
+  coil-portage news                every news item, newest first
+
+Root actions (opened in kitty by the shell; sudo asks for your password there):
+  coil-portage run sync | world | depclean | news-read
+  coil-portage run install ATOM | remove ATOM
+  coil-portage run use ATOM FLAG on|off|default
+  coil-portage run cfg-keep PATH | cfg-new PATH
+
+Every root action prints the exact command before it runs, and its output is
+logged (via script(1), so emerge --ask still works) to
+~/.local/state/coil/portage-job.log, which `job` reads for live progress.
+"""
+import glob
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+SELF = os.path.realpath(__file__)
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "coil")
+JOB = os.path.join(STATE, "portage-job.json")
+LOG = os.path.join(STATE, "portage-job.log")
+UPDATES = os.path.join(STATE, "portage-updates.json")
+REPO = "/var/db/repos/gentoo"
+NEWS_DIR = REPO + "/metadata/news"
+NEWS_STATE = "/var/lib/gentoo/news/news-gentoo.unread"
+USE_FILE = "/etc/portage/package.use/zz-coil"
+
+ATOM_RE = re.compile(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+$")
+FLAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_@.-]*$")
+CFG_RE = re.compile(r"^/etc/(?:[^/\0]+/)*\._cfg\d{4}_[^/\0]+$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
+
+
+def out(obj):
+    json.dump(obj, sys.stdout)
+    sys.stdout.write("\n")
+
+
+def die(msg, code=2):
+    print("coil-portage: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def sh(cmd, timeout=None):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+# ── read-only ────────────────────────────────────────────────
+def last_sync():
+    # "Thu, 12 Nov 2026 17:45:00 +0000"
+    raw = read(REPO + "/metadata/timestamp.chk").strip()
+    try:
+        from email.utils import parsedate_to_datetime
+        return int(parsedate_to_datetime(raw).timestamp())
+    except (TypeError, ValueError):
+        try:
+            return int(os.path.getmtime(REPO + "/metadata/timestamp.chk"))
+        except OSError:
+            return 0
+
+
+def news_items():
+    unread = set(read(NEWS_STATE).split())
+    items = []
+    for d in glob.glob(NEWS_DIR + "/*/"):
+        name = os.path.basename(d.rstrip("/"))
+        path = os.path.join(d, name + ".en.txt")
+        if not os.path.exists(path):
+            continue
+        head = read(path).split("\n\n", 1)[0]
+        title = re.search(r"^Title:\s*(.*)$", head, re.M)
+        # only items that apply to this system end up in the unread/skip files,
+        # so show those (plus anything unread)
+        items.append({"name": name, "title": title.group(1).strip() if title else name,
+                      "date": name[:10], "unread": name in unread, "path": path})
+    relevant = set(unread) | set(read(NEWS_STATE.replace(".unread", ".skip")).split())
+    items = [i for i in items if i["name"] in relevant]
+    items.sort(key=lambda i: i["name"], reverse=True)
+    return items
+
+
+def cfg_files():
+    found = []
+    for root, dirs, files in os.walk("/etc", onerror=lambda e: None):
+        for f in files:
+            if re.match(r"^\._cfg\d{4}_", f):
+                new = os.path.join(root, f)
+                found.append({"path": new, "target": os.path.join(root, re.sub(r"^\._cfg\d{4}_", "", f))})
+    return sorted(found, key=lambda c: c["path"])
+
+
+def cmd_overview():
+    world = [l for l in read("/var/lib/portage/world").split() if l]
+    installed = len(glob.glob("/var/db/pkg/*/*/"))
+    news = news_items()
+    upd = None
+    try:
+        upd = json.loads(read(UPDATES)) if os.path.exists(UPDATES) else None
+    except ValueError:
+        pass
+    out({
+        "lastSync": last_sync(),
+        "installed": installed,
+        "world": len(world),
+        "newsUnread": sum(1 for n in news if n["unread"]),
+        "newsTotal": len(news),
+        "cfg": cfg_files(),
+        "updates": upd,
+        "kernel": os.uname().release,
+        "profile": os.path.realpath("/etc/portage/make.profile").split("/profiles/")[-1],
+    })
+
+
+def cmd_news():
+    out(news_items())
+
+
+def installed_cps():
+    return set(l.strip() for l in sh(["qlist", "-IC"]).split() if l.strip())
+
+
+def cmd_search(term):
+    term = term.strip()
+    if len(term) < 2:
+        return out([])
+    have = installed_cps()
+    res = []
+    for line in sh(["qsearch", "-s", "--", re.escape(term)]).splitlines():
+        # "cat/pkg Description text"
+        parts = line.split(None, 1)
+        if not parts or "/" not in parts[0]:
+            continue
+        atom = parts[0].rstrip(":")
+        res.append({"atom": atom, "desc": parts[1].strip() if len(parts) > 1 else "",
+                    "installed": atom in have})
+    # exact and prefix matches first, installed next
+    name = lambda a: a.split("/")[1]
+    res.sort(key=lambda r: (name(r["atom"]) != term, not name(r["atom"]).startswith(term),
+                            not r["installed"], r["atom"]))
+    out(res[:80])
+
+
+def flag_descs(cp):
+    """USE flag → description: the package's metadata.xml, then use.desc."""
+    descs = {}
+    for line in read(REPO + "/profiles/use.desc").splitlines():
+        if " - " in line and not line.startswith("#"):
+            k, v = line.split(" - ", 1)
+            descs[k.strip()] = v.strip()
+    for repo in glob.glob("/var/db/repos/*/"):
+        xml = read(os.path.join(repo, cp, "metadata.xml"))
+        for m in re.finditer(r'<flag\s+name="([^"]+)"\s*>(.*?)</flag>', xml, re.S):
+            descs[m.group(1)] = re.sub(r"<[^>]+>|\s+", " ", m.group(2)).strip()
+    return descs
+
+
+def cmd_info(atom):
+    if not ATOM_RE.match(atom):
+        die("bad atom: " + atom)
+    import portage
+    portdb = portage.db[portage.root]["porttree"].dbapi
+    vardb = portage.db[portage.root]["vartree"].dbapi
+    inst = vardb.match(atom)
+    best = portdb.xmatch("bestmatch-visible", atom) or ""
+    every = portdb.xmatch("match-all", atom)
+    cpv = inst[-1] if inst else (best or (every[-1] if every else ""))
+    if not cpv:
+        return out({"atom": atom, "missing": True})
+
+    db = vardb if inst else portdb
+    desc, home, iuse, keywords, lic = db.aux_get(cpv, ["DESCRIPTION", "HOMEPAGE", "IUSE", "KEYWORDS", "LICENSE"])
+    if inst:
+        enabled = set(vardb.aux_get(cpv, ["USE"])[0].split())
+    else:
+        cfg = portage.config(clone=portage.settings)
+        cfg.setcpv(cpv, mydb=portdb)
+        enabled = set(cfg["PORTAGE_USE"].split())
+    descs = flag_descs(atom)
+    flags = []
+    for f in sorted(set(x.lstrip("+-") for x in iuse.split())):
+        # expanded USE_EXPAND flags (l10n_*, python_targets_*) drown the rest
+        if re.match(r"^(l10n|python_targets|python_single_target|lua_targets|lua_single_target|ruby_targets|abi_|cpu_flags|video_cards|input_devices)", f):
+            continue
+        flags.append({"name": f, "on": f in enabled, "desc": descs.get(f, "")})
+
+    mine = {}
+    for line in read(USE_FILE).splitlines():
+        p = line.split()
+        if p and p[0] == atom:
+            for f in p[1:]:
+                mine[f.lstrip("-")] = not f.startswith("-")
+    out({
+        "atom": atom, "cpv": cpv, "desc": desc, "homepage": home.split()[0] if home else "",
+        "license": lic, "installed": [portage.versions.cpv_getversion(c) for c in inst],
+        "best": portage.versions.cpv_getversion(best) if best else "",
+        "versions": [portage.versions.cpv_getversion(c) for c in every][-8:],
+        "testing": bool(best) is False and bool(every),
+        "flags": flags, "mine": mine,
+    })
+
+
+def cmd_updates():
+    raw = sh(["emerge", "-pquDN", "--color=n", "--nospinner", "@world"], timeout=600)
+    items = []
+    for line in raw.splitlines():
+        m = re.match(r"^\[(ebuild|binary)\s+([A-Za-z~# ]+?)\s*\]\s+(\S+)(?:\s+\[([^\]]+)\])?", line)
+        if not m:
+            continue
+        kind = m.group(2).replace(" ", "")
+        items.append({"cpv": m.group(3), "flags": kind, "old": m.group(4) or "",
+                      "binary": m.group(1) == "binary",
+                      "kind": "new" if "N" in kind else "upgrade" if "U" in kind else
+                              "downgrade" if "D" in kind else "rebuild"})
+    res = {"time": int(time.time()), "items": items,
+           "blocked": not items and ("blocks" in raw or "conflict" in raw.lower())}
+    os.makedirs(STATE, exist_ok=True)
+    with open(UPDATES, "w") as f:
+        json.dump(res, f)
+    out(res)
+
+
+def cmd_job():
+    job = {}
+    try:
+        job = json.loads(read(JOB) or "{}")
+    except ValueError:
+        pass
+    if job.get("status") == "running" and job.get("pid"):
+        try:
+            os.kill(job["pid"], 0)
+        except ProcessLookupError:
+            job["status"] = "failed"          # the terminal was closed mid-run
+        except PermissionError:
+            pass
+    log = ANSI_RE.sub("", read(LOG)[-60000:])
+    lines = [l.strip() for l in log.splitlines() if l.strip()]
+    cur = total = done = 0
+    pkg = ""
+    for l in lines:
+        m = re.search(r">>> (?:Emerging|Emerging binary) \((\d+) of (\d+)\) (\S+)", l)
+        if m:
+            cur, total, pkg = int(m.group(1)), int(m.group(2)), m.group(3)
+        m = re.search(r">>> Completed \((\d+) of (\d+)\)", l)
+        if m:
+            done, total = int(m.group(1)), int(m.group(2))
+    tail = lines[-1] if lines else ""
+    job.update({"current": cur, "total": total, "done": done, "package": pkg,
+                "last": tail[:160],
+                "waiting": job.get("status") == "running" and bool(re.search(r"\[Yes/No\]|\[y/N\]|password", tail, re.I))})
+    out(job)
+
+
+# ── root actions ─────────────────────────────────────────────
+def pause():
+    try:
+        input("Press Enter to close.")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def confirm(question):
+    try:
+        return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def action_cmd(argv):
+    """The command one action runs, as a list, or die."""
+    a = argv[0] if argv else ""
+    if a == "sync":
+        return "Sync repositories", ["sudo", "emaint", "sync", "-a"]
+    if a == "world":
+        return "Update @world", ["sudo", "emerge", "-avuDN", "--with-bdeps=y", "@world"]
+    if a == "depclean":
+        return "Remove unneeded packages", ["sudo", "emerge", "-av", "--depclean"]
+    if a == "news-read":
+        return "Mark news read", ["sudo", "eselect", "news", "read", "--quiet", "all"]
+    if a in ("install", "remove") and len(argv) == 2 and ATOM_RE.match(argv[1]):
+        if a == "install":
+            return "Install " + argv[1], ["sudo", "emerge", "-av", argv[1]]
+        return "Remove " + argv[1], ["sudo", "emerge", "-avc", argv[1]]
+    if a == "use" and len(argv) == 4 and ATOM_RE.match(argv[1]) and FLAG_RE.match(argv[2]) \
+            and argv[3] in ("on", "off", "default"):
+        return "USE %s %s for %s" % (argv[3], argv[2], argv[1]), ["sudo", SELF, "_use"] + argv[1:]
+    if a in ("cfg-keep", "cfg-new") and len(argv) == 2 and CFG_RE.match(argv[1]) and os.path.exists(argv[1]):
+        new = argv[1]
+        target = re.sub(r"/\._cfg\d{4}_([^/]+)$", r"/\1", new)
+        if a == "cfg-keep":
+            return "Keep " + target, ["sudo", "rm", "--", new]
+        return "Use new " + target, ["sudo", "mv", "--", new, target]
+    die("unknown or invalid action: " + " ".join(argv))
+
+
+def cmd_run(argv):
+    label, cmd = action_cmd(argv)
+    os.makedirs(STATE, exist_ok=True)
+    try:
+        job = json.loads(read(JOB) or "{}")
+        if job.get("status") == "running" and job.get("pid") and job["pid"] != os.getpid():
+            os.kill(job["pid"], 0)
+            print("Another job is still running: %s" % job.get("label"))
+            pause()
+            return
+    except (ValueError, ProcessLookupError, PermissionError):
+        pass
+
+    bold, dim, reset = "\033[1m", "\033[2m", "\033[0m"
+    print(bold + "coil · " + label + reset)
+    print(dim + "$ " + shlex.join(cmd) + reset + "\n")
+    if argv[0] in ("cfg-keep", "cfg-new"):
+        target = re.sub(r"/\._cfg\d{4}_([^/]+)$", r"/\1", argv[1])
+        subprocess.run(["diff", "-u", "--color=always", target, argv[1]])
+        verb = "throw away the new version and keep yours" if argv[0] == "cfg-keep" else "REPLACE yours with the new version"
+        if not confirm("\n%s for %s?" % (verb, target)):
+            print("Nothing changed.")
+            pause()
+            return
+
+    job = {"label": label, "action": argv, "cmd": cmd, "status": "running",
+           "started": int(time.time()), "pid": os.getpid()}
+    with open(JOB, "w") as f:
+        json.dump(job, f)
+    # script(1) keeps a real terminal (emerge --ask works) and logs everything
+    rc = subprocess.run(["script", "-q", "-f", "-e", "-c", shlex.join(cmd), LOG]).returncode
+    job.update({"status": "ok" if rc == 0 else "failed", "code": rc, "ended": int(time.time())})
+    with open(JOB, "w") as f:
+        json.dump(job, f)
+    if argv[0] in ("world", "sync", "depclean", "install", "remove", "use"):
+        try:
+            os.remove(UPDATES)          # stale now
+        except OSError:
+            pass
+    subprocess.run(["notify-send", "-a", "Coil Settings",
+                    label + (" — done" if rc == 0 else " — failed (%d)" % rc)])
+    print("\n" + bold + ("✓ done" if rc == 0 else "✗ failed (exit %d)" % rc) + reset)
+    pause()
+
+
+def cmd_use_root(atom, flag, state):
+    """As root: set FLAG for ATOM in package.use/zz-coil, then rebuild if installed."""
+    if os.geteuid() != 0:
+        die("needs root")
+    if not (ATOM_RE.match(atom) and FLAG_RE.match(flag) and state in ("on", "off", "default")):
+        die("bad arguments")
+    lines = read(USE_FILE).splitlines()
+    keep, flags = [], []
+    for line in lines:
+        p = line.split()
+        if p and p[0] == atom:
+            flags += [f for f in p[1:] if f.lstrip("-") != flag]
+        else:
+            keep.append(line)
+    if state != "default":
+        flags.append(flag if state == "on" else "-" + flag)
+    if flags:
+        keep.append(" ".join([atom] + flags))
+    if not any(l.startswith("#") for l in keep):
+        keep.insert(0, "# written by Coil Settings (coil-portage) — one line per package")
+    os.makedirs(os.path.dirname(USE_FILE), exist_ok=True)
+    with open(USE_FILE, "w") as f:
+        f.write("\n".join(keep) + "\n")
+    print("%s: %s → %s" % (USE_FILE, flag, state))
+    if subprocess.run(["qlist", "-Iq", atom], capture_output=True, text=True).stdout.strip():
+        print("\nRebuilding %s with the new flags…\n" % atom)
+        sys.exit(subprocess.run(["emerge", "-av1", "--newuse", atom]).returncode)
+    print("Not installed — the flag applies when you install it.")
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    c, rest = a[0], a[1:]
+    if c == "overview":
+        cmd_overview()
+    elif c == "news":
+        cmd_news()
+    elif c == "search" and len(rest) == 1:
+        cmd_search(rest[0])
+    elif c == "info" and len(rest) == 1:
+        cmd_info(rest[0])
+    elif c == "updates":
+        cmd_updates()
+    elif c == "job":
+        cmd_job()
+    elif c == "run":
+        cmd_run(rest)
+    elif c == "_use" and len(rest) == 3:
+        cmd_use_root(*rest)
+    else:
+        die("usage: see coil-portage --help")
+
+
+if __name__ == "__main__":
+    main()

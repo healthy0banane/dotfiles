@@ -23,6 +23,7 @@ hl.bind(mod .. " + R",         ipc("panel toggle launcher", "wofi --show drun"),
 hl.bind(mod .. " + SPACE",     ipc("panel toggle launcher", "wofi --show drun"), d("App launcher"))
 hl.bind(mod .. " + A",         ipc("panel toggle hub"),                          d("Control hub"))
 hl.bind(mod .. " + O",         ipc("panel toggle services"),                     d("OpenRC services"))
+hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, Gentoo)"))
 local function wd(text) return { description = "Wallpaper: " .. text } end
 hl.bind(mod .. " + W",         ipc("panel toggle walls"), wd("Open wallpaper switcher"))
 hl.bind(mod .. " + SHIFT + W", ipc("wallpaper random"),   wd("Random wallpaper"))

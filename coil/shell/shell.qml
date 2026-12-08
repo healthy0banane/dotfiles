@@ -28,6 +28,7 @@ ShellRoot {
     PowerMenu {}
     WallpaperPicker {}
     Keybinds {}
+    Settings {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -55,5 +56,6 @@ ShellRoot {
         Startup.revealed;      // login intro (once per session)
         CursorTheme.hex;       // Gentoo pointer in the theme colour
         Daylight.dim;
+        Portage.overview;      // Gentoo counts for Settings
     }
 }
