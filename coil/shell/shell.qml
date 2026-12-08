@@ -29,6 +29,7 @@ ShellRoot {
     WallpaperPicker {}
     Keybinds {}
     Settings {}
+    GameLauncher {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -57,5 +58,6 @@ ShellRoot {
         CursorTheme.hex;       // Gentoo pointer in the theme colour
         Daylight.dim;
         Portage.overview;      // Gentoo counts for Settings
+        Games.gameMode;        // game library + game mode
     }
 }

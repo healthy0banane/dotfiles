@@ -22,6 +22,8 @@ own design and code.
 - **Clipboard history** (`SUPER+SHIFT+V`): the last 80 things you copied, text and images (`bin/coil-clip`, kept in `~/.local/share/coil/clips`). Type to search, Enter copies it back, Del forgets one. Copies that a password manager marks as secret are never saved
 - **Screen recorder** (`SUPER+ALT+R`, again to stop): drag an area (Esc for the whole screen), and the bar shows a red timer; click it to stop. Saves an MP4 and a GIF to `~/Videos/coil` (`bin/coil-record`, needs wf-recorder and slurp)
 - **Services** (`SUPER+O`): OpenRC panel
+- **Game launcher** (`SUPER+G`): every Steam game (all libraries) plus `.desktop` games (Modrinth, Epic, emulators) in one place. The selected game's hero art fills the window, its logo, playtime and last-played sit on top, and covers run along the bottom, all from Steam's local cache, so it works offline. Arrows or Tab to pick, Enter to play, type to filter; `Ctrl+F` switches to **couch mode** (fullscreen, bigger). Steam playtime is read from every account on the PC; other games are timed by `bin/coil-games` itself. Shows which game is running and which ones Steam still has to update
+  - **game mode**: while a game runs, the heavy effects (visualizer, beat borders, living wallpaper, pet, desktop lyrics, bounce, drop zoom, window flash) switch off and notifications go quiet; everything comes back when the game closes
 - **Settings** (`SUPER+I`): the rice and the system in one window
   - **Look**: wallpaper, the live palette, transition style, automatic wallpaper changes
   - **Effects**: every effect below as a tile, night light and its schedule, shell shortcuts

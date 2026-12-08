@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""coil-games — the game library behind Coil's launcher (SUPER+G).
+
+  coil-games list            every game as JSON, most recently played first
+  coil-games running         keys of the games running right now (JSON)
+  coil-games launch KEY      start a game (Steam through steam://, others
+                             directly, timing the session for playtime)
+
+Games come from:
+  Steam      every library in libraryfolders.vdf; playtime and last played
+             from each account's localconfig.vdf; art from Steam's own cache
+             (appcache/librarycache), so covers work offline
+  apps       .desktop files with Categories=Game (Modrinth, emulators, …);
+             Steam's own game shortcuts are skipped, they're already listed
+Playtime for non-Steam games is kept in ~/.local/state/coil/games.json.
+"""
+import glob
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+STEAM = next((p for p in (HOME + "/.local/share/Steam", HOME + "/.steam/steam") if os.path.isdir(p)), "")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "coil")
+STATE = os.path.join(STATE_DIR, "games.json")
+# Steam "apps" that are really tools
+TOOL_RE = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common|Steam Runtime|SteamVR|Steam Audio)", re.I)
+TOOL_IDS = {"228980", "1070560", "1391110", "1628350", "1493710", "2180100", "250820"}
+APP_DIRS = [HOME + "/.local/share/applications", "/usr/share/applications",
+            HOME + "/.local/share/flatpak/exports/share/applications",
+            "/var/lib/flatpak/exports/share/applications"]
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def vdf(text):
+    """Tiny parser for Valve's text KeyValues."""
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    def parse(i):
+        obj = {}
+        while i < len(tokens):
+            s, brace = tokens[i]
+            if brace == "}":
+                return obj, i + 1
+            key = s
+            i += 1
+            if i >= len(tokens):
+                break
+            v, b = tokens[i]
+            if b == "{":
+                obj[key], i = parse(i + 1)
+            else:
+                obj[key] = v
+                i += 1
+        return obj, i
+    return parse(0)[0]
+
+
+def load_state():
+    try:
+        return json.loads(read(STATE) or "{}")
+    except ValueError:
+        return {}
+
+
+def save_state(st):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, STATE)
+
+
+# ── Steam ────────────────────────────────────────────────────
+def steam_libraries():
+    lf = vdf(read(STEAM + "/steamapps/libraryfolders.vdf")).get("libraryfolders", {})
+    paths = [v.get("path") for v in lf.values() if isinstance(v, dict) and v.get("path")]
+    return paths or ([STEAM] if STEAM else [])
+
+
+def steam_times():
+    """appid → {playtime, recent, last} merged over every account on this PC."""
+    out = {}
+    for cfg in glob.glob(STEAM + "/userdata/*/config/localconfig.vdf"):
+        root = vdf(read(cfg)).get("UserLocalConfigStore", {})
+        apps = root.get("Software", {}).get("Valve", {}).get("Steam", {}).get("apps", {}) \
+            or root.get("Software", {}).get("valve", {}).get("Steam", {}).get("apps", {})
+        for appid, d in apps.items():
+            if not isinstance(d, dict):
+                continue
+            o = out.setdefault(appid, {"playtime": 0, "recent": 0, "last": 0})
+            o["playtime"] += int(d.get("Playtime", 0) or 0)
+            o["recent"] += int(d.get("Playtime2wks", 0) or 0)
+            o["last"] = max(o["last"], int(d.get("LastPlayed", 0) or 0))
+    return out
+
+
+def steam_art(appid):
+    found = {}
+    for p in glob.glob("%s/appcache/librarycache/%s/**/*" % (STEAM, appid), recursive=True):
+        found.setdefault(os.path.basename(p), p)
+    pick = lambda *names: next((found[n] for n in names if n in found), "")
+    return {
+        "cover": pick("library_600x900.jpg", "library_capsule.jpg"),
+        "hero": pick("library_hero.jpg", "library_hero_blur.jpg"),
+        "logo": pick("logo.png"),
+        "header": pick("library_header.jpg", "header.jpg"),
+    }
+
+
+def steam_games():
+    if not STEAM:
+        return []
+    times = steam_times()
+    games = []
+    for lib in steam_libraries():
+        for acf in glob.glob(lib + "/steamapps/appmanifest_*.acf"):
+            st = vdf(read(acf)).get("AppState", {})
+            appid, name = st.get("appid", ""), st.get("name", "")
+            if not appid or appid in TOOL_IDS or TOOL_RE.match(name):
+                continue
+            t = times.get(appid, {})
+            g = {"key": "steam:" + appid, "kind": "steam", "id": appid, "name": name,
+                 "playtime": t.get("playtime", 0), "recent": t.get("recent", 0),
+                 "last": t.get("last", 0) or int(st.get("LastPlayed", 0) or 0),
+                 "size": int(st.get("SizeOnDisk", 0) or 0),
+                 # StateFlags 4 = fully installed; anything else is updating / downloading
+                 "ready": st.get("StateFlags") == "4",
+                 "dir": os.path.join(lib, "steamapps/common", st.get("installdir", ""))}
+            g.update(steam_art(appid))
+            games.append(g)
+    return games
+
+
+# ── .desktop games ───────────────────────────────────────────
+ICON_ROOTS = [HOME + "/.local/share/icons", HOME + "/.local/share/flatpak/exports/share/icons",
+              "/var/lib/flatpak/exports/share/icons", "/usr/share/icons", "/usr/share/pixmaps"]
+
+
+def icon_file(name):
+    """Biggest image for an icon name (Flatpak icons included), or ""."""
+    if not name or name.startswith("/"):
+        return name if name and os.path.exists(name) else ""
+    best, best_size = "", -1
+    for root in ICON_ROOTS:
+        for p in glob.glob("%s/**/%s.*" % (root, glob.escape(name)), recursive=True):
+            if not p.endswith((".png", ".svg")):
+                continue
+            if p.endswith(".svg"):
+                return p
+            m = re.search(r"/(\d+)x\d+(@(\d))?/", p)
+            size = int(m.group(1)) * int(m.group(3) or 1) if m else 0
+            if size > best_size:
+                best, best_size = p, size
+    return best
+
+
+def desktop_games(state):
+    seen, names, games = set(), set(), []
+    for d in APP_DIRS:
+        for f in sorted(glob.glob(d + "/*.desktop")):
+            name = os.path.basename(f)
+            if name in seen:
+                continue
+            seen.add(name)
+            entry, section = {}, ""
+            for line in read(f).splitlines():
+                if line.startswith("["):
+                    section = line.strip()
+                elif section == "[Desktop Entry]" and "=" in line:
+                    k, v = line.split("=", 1)
+                    entry.setdefault(k.strip(), v.strip())
+            cats = entry.get("Categories", "").split(";")
+            exe = entry.get("Exec", "")
+            if "Game" not in cats or entry.get("NoDisplay") == "true" or entry.get("Hidden") == "true":
+                continue
+            if "steam://" in exe or name == "steam.desktop" or name.startswith("com.valvesoftware.Steam"):
+                continue
+            title = entry.get("Name", name[:-8])
+            if title.lower() in names:          # same app from ~/.local and Flatpak
+                continue
+            names.add(title.lower())
+            key = "app:" + name[:-8]
+            s = state.get(key, {})
+            games.append({"key": key, "kind": "app", "id": name[:-8], "name": title,
+                          "icon": entry.get("Icon", ""), "iconFile": icon_file(entry.get("Icon", "")), "playtime": int(s.get("playtime", 0)),
+                          "recent": 0, "last": int(s.get("last", 0)), "ready": True,
+                          "cover": "", "hero": "", "logo": "", "header": "", "size": 0, "exec": exe})
+    return games
+
+
+def all_games():
+    state = load_state()
+    games = steam_games() + desktop_games(state)
+    games.sort(key=lambda g: (-g["last"], g["name"].lower()))
+    return games
+
+
+# ── running ──────────────────────────────────────────────────
+def running():
+    keys = set()
+    for p in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            cmd = open(p, "rb").read().split(b"\0")
+        except OSError:
+            continue
+        for a in cmd:
+            m = re.match(rb"^AppId=(\d+)$", a)
+            if m and b"reaper" in cmd[0] + (cmd[1] if len(cmd) > 1 else b""):
+                keys.add("steam:" + m.group(1).decode())
+    st = load_state()
+    for key, s in st.items():
+        pid = s.get("pid")
+        if pid:
+            try:
+                os.kill(pid, 0)
+                keys.add(key)
+            except (ProcessLookupError, PermissionError):
+                pass
+    return sorted(keys)
+
+
+# ── launch ───────────────────────────────────────────────────
+def desktop_argv(exe):
+    # drop field codes (%U, %f, …) from a desktop Exec line
+    return [a for a in shlex.split(exe) if not re.match(r"^%[a-zA-Z]$", a)]
+
+
+def launch(key):
+    games = {g["key"]: g for g in all_games()}
+    g = games.get(key)
+    if not g:
+        sys.exit("coil-games: no such game: " + key)
+    if g["kind"] == "steam":
+        subprocess.Popen(["steam", "steam://rungameid/" + g["id"]], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return
+    # non-Steam: run it here and time the session
+    argv = desktop_argv(g["exec"])
+    start = time.time()
+    st = load_state()
+    st.setdefault(key, {}).update({"last": int(start), "pid": os.getpid()})
+    save_state(st)
+    try:
+        subprocess.run(argv)
+    finally:
+        st = load_state()
+        s = st.setdefault(key, {})
+        s["playtime"] = int(s.get("playtime", 0)) + int((time.time() - start) // 60)
+        s.pop("pid", None)
+        save_state(st)
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        json.dump(all_games(), sys.stdout)
+    elif a == ["running"]:
+        json.dump(running(), sys.stdout)
+    elif len(a) == 2 and a[0] == "launch":
+        launch(a[1])
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if a in ([], ["-h"], ["--help"]) else 2)
+
+
+if __name__ == "__main__":
+    main()
