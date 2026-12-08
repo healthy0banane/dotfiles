@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""coil-manga — local manga files + MangaDex, for the coil manga app (SUPER+B).
+
+  coil-manga local                     local series in ~/Manga, as JSON
+  coil-manga search QUERY [LANG]       search MangaDex
+  coil-manga popular [LANG]            most-followed series on MangaDex
+  coil-manga series ID [LANG]          details and chapter list (ID: md:<uuid> or local:<path>)
+  coil-manga pages CHAPTER_ID          page images as local files (downloads / extracts once)
+  coil-manga updates LANG ID...        newest chapter of each followed MangaDex series
+  coil-manga clean [MB]                shrink the page cache to MB (default 2000)
+
+Local library: one folder per series in ~/Manga (or $COIL_MANGA_DIR); inside it
+chapters as .cbz / .cbr / .zip / .cb7 / .pdf files or folders of images. A
+single file directly in ~/Manga is a one-chapter series. Everything prints
+JSON; errors come back as {"error": "..."}.
+"""
+import concurrent.futures as cf
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+HOME = os.path.expanduser("~")
+LIB = os.path.abspath(os.environ.get("COIL_MANGA_DIR") or os.path.join(HOME, "Manga"))
+CACHE = os.path.abspath(os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "coil", "manga"))
+API = "https://api.mangadex.org"
+UA = "coil-manga/1.0"
+IMG = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp")
+ARCH = (".cbz", ".zip", ".cbr", ".rar", ".cb7", ".7z", ".cbt", ".tar")
+RATINGS = ("safe", "suggestive")
+
+
+def natural(s):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def out(obj):
+    json.dump(obj, sys.stdout)
+    sys.stdout.write("\n")
+
+
+# ── MangaDex ─────────────────────────────────────────────────────────────
+
+def get(path, params=None, tries=3):
+    url = API + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params, doseq=True)
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and i < tries - 1:
+                time.sleep(2 + i * 2)
+                continue
+            raise
+        except OSError:
+            if i == tries - 1:
+                raise
+            time.sleep(1)
+
+
+def download(url, dest):
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r, open(dest + ".part", "wb") as f:
+        shutil.copyfileobj(r, f)
+    os.replace(dest + ".part", dest)
+    return dest
+
+
+def pick(d, lang="en"):
+    """A localized string from a MangaDex {lang: text} dict."""
+    if not d:
+        return ""
+    for k in (lang, "en", "ja-ro", "ja"):
+        if d.get(k):
+            return d[k]
+    return next(iter(d.values()), "")
+
+
+def summarize(m, lang):
+    a = m["attributes"]
+    title = pick(a.get("title"), lang)
+    if lang != "en":
+        for alt in a.get("altTitles") or []:
+            if alt.get(lang):
+                title = alt[lang]
+                break
+    cover = ""
+    authors = []
+    for r in m.get("relationships", []):
+        if r["type"] == "cover_art" and r.get("attributes"):
+            cover = f"https://uploads.mangadex.org/covers/{m['id']}/{r['attributes']['fileName']}.256.jpg"
+        elif r["type"] in ("author", "artist") and r.get("attributes"):
+            n = r["attributes"].get("name")
+            if n and n not in authors:
+                authors.append(n)
+    return {
+        "id": "md:" + m["id"], "source": "mangadex", "title": title,
+        "cover": cover, "status": a.get("status") or "", "year": a.get("year"),
+        "rating": a.get("contentRating"), "authors": authors,
+        "description": pick(a.get("description"), lang)[:1500],
+        "tags": [pick(t["attributes"]["name"]) for t in a.get("tags", []) if t["attributes"].get("group") in ("genre", "theme")][:8],
+        "langs": a.get("availableTranslatedLanguages") or [],
+        "lastChapter": a.get("lastChapter") or "",
+    }
+
+
+def cover_file(url):
+    """Cache a cover image locally so QML can show it offline."""
+    if not url:
+        return ""
+    dest = os.path.join(CACHE, "covers", hashlib.sha1(url.encode()).hexdigest()[:16] + ".jpg")
+    try:
+        return download(url, dest)
+    except OSError:
+        return url
+
+
+def with_covers(items):
+    with cf.ThreadPoolExecutor(8) as ex:
+        for it, f in zip(items, ex.map(lambda i: cover_file(i["cover"]), items)):
+            it["cover"] = f
+    return items
+
+
+def md_list(params, lang, title_lang=None):
+    p = {"limit": 30, "includes[]": ["cover_art", "author"], "contentRating[]": list(RATINGS),
+         "hasAvailableChapters": "true"}
+    if lang:
+        p["availableTranslatedLanguage[]"] = [lang]
+    p.update(params)
+    data = get("/manga", p)
+    return with_covers([summarize(m, title_lang or lang or "en") for m in data.get("data", [])])
+
+
+def md_series(uuid, lang):
+    m = get(f"/manga/{uuid}", {"includes[]": ["cover_art", "author", "artist"]})["data"]
+    info = summarize(m, lang)
+    info["cover"] = cover_file(info["cover"])
+    chapters, offset = [], 0
+    while True:
+        feed = get(f"/manga/{uuid}/feed", {
+            "translatedLanguage[]": [lang], "limit": 500, "offset": offset,
+            "order[volume]": "asc", "order[chapter]": "asc",
+            "includes[]": ["scanlation_group"], "contentRating[]": list(RATINGS) + ["erotica", "pornographic"],
+        })
+        for c in feed.get("data", []):
+            a = c["attributes"]
+            group = next((r["attributes"]["name"] for r in c.get("relationships", [])
+                          if r["type"] == "scanlation_group" and r.get("attributes")), "")
+            chapters.append({
+                "id": "mdch:" + c["id"], "num": a.get("chapter") or "", "volume": a.get("volume") or "",
+                "title": a.get("title") or "", "pages": a.get("pages") or 0, "group": group,
+                "external": a.get("externalUrl") or "", "date": (a.get("publishAt") or "")[:10],
+            })
+        offset += 500
+        if offset >= feed.get("total", 0):
+            break
+    # several groups often translate the same chapter: keep one per number
+    # (the one with pages hosted on MangaDex, then the most pages)
+    best = {}
+    order = []
+    for c in chapters:
+        key = (c["volume"], c["num"]) if c["num"] == "" else c["num"]
+        if c["num"] == "":
+            key = ("oneshot", c["id"])
+        old = best.get(key)
+        if old is None:
+            order.append(key)
+            best[key] = c
+        elif (old["external"] and not c["external"]) or (bool(old["external"]) == bool(c["external"]) and c["pages"] > old["pages"]):
+            best[key] = c
+
+    def num(c):
+        try:
+            return float(c["num"])
+        except ValueError:
+            return float("inf")
+    info["chapters"] = sorted((best[k] for k in order), key=num)
+    info["chapterLang"] = lang
+    return info
+
+
+def md_pages(chid):
+    folder = os.path.join(CACHE, "md", chid)
+    done = os.path.join(folder, ".complete")
+    if os.path.exists(done):
+        return sorted((os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(IMG)), key=natural)
+    ah = get(f"/at-home/server/{chid}")
+    base, h = ah["baseUrl"], ah["chapter"]["hash"]
+    files = ah["chapter"]["data"]
+    jobs = [(f"{base}/data/{h}/{f}", os.path.join(folder, f"{i:04d}{os.path.splitext(f)[1]}")) for i, f in enumerate(files)]
+    if not jobs:
+        raise RuntimeError("this chapter has no pages on MangaDex (it is hosted on the publisher's site)")
+    with cf.ThreadPoolExecutor(6) as ex:
+        paths = list(ex.map(lambda j: download(*j), jobs))
+    open(done, "w").close()
+    return paths
+
+
+def md_updates(lang, ids):
+    res = {}
+    for i in ids:
+        uuid = i.removeprefix("md:")
+        try:
+            feed = get(f"/manga/{uuid}/feed", {"translatedLanguage[]": [lang], "limit": 1,
+                                               "order[readableAt]": "desc", "contentRating[]": list(RATINGS) + ["erotica", "pornographic"]})
+            c = (feed.get("data") or [None])[0]
+            if c:
+                res["md:" + uuid] = {"chapter": "mdch:" + c["id"], "num": c["attributes"].get("chapter") or "",
+                                     "date": (c["attributes"].get("readableAt") or "")[:10]}
+        except OSError:
+            pass
+        time.sleep(0.25)
+    return res
+
+
+# ── local files ──────────────────────────────────────────────────────────
+
+def is_chapter_file(name):
+    return name.lower().endswith(ARCH + (".pdf",))
+
+
+def local_chapters(series_path):
+    if os.path.isfile(series_path):
+        return [series_path]
+    items = []
+    loose_images = False
+    for n in os.listdir(series_path):
+        p = os.path.join(series_path, n)
+        if n.startswith("."):
+            continue
+        if os.path.isdir(p) and any(f.lower().endswith(IMG) for f in os.listdir(p)):
+            items.append(p)
+        elif os.path.isfile(p) and is_chapter_file(n):
+            items.append(p)
+        elif n.lower().endswith(IMG):
+            loose_images = True
+    if not items and loose_images:
+        items = [series_path]          # a folder of images is one chapter
+    return sorted(items, key=lambda p: natural(os.path.basename(p)))
+
+
+def chapter_label(path, series_path):
+    if path == series_path:
+        return os.path.basename(path)
+    name = os.path.splitext(os.path.basename(path))[0] if os.path.isfile(path) else os.path.basename(path)
+    return name
+
+
+def chapter_num(label):
+    m = re.search(r"(?:ch(?:apter)?|kapitel|c)\.?\s*(\d+(?:\.\d+)?)", label, re.I) or re.search(r"(\d+(?:\.\d+)?)(?!.*\d)", label)
+    return m.group(1) if m else ""
+
+
+def key_for(path):
+    return "local:" + os.path.relpath(path, LIB)
+
+
+def path_for(key):
+    p = os.path.realpath(os.path.join(LIB, key.removeprefix("local:")))
+    if not (p == os.path.realpath(LIB) or p.startswith(os.path.realpath(LIB) + os.sep)):
+        raise RuntimeError("outside the manga folder")
+    return p
+
+
+def list_archive(path):
+    r = subprocess.run(["bsdtar", "-tf", path], capture_output=True, text=True)
+    return sorted((n for n in r.stdout.splitlines() if n.lower().endswith(IMG) and "__MACOSX" not in n), key=natural)
+
+
+def extract(path):
+    """Pages of a local chapter as image files (archives/PDFs are unpacked into the cache once)."""
+    if os.path.isdir(path):
+        return sorted((os.path.join(path, f) for f in os.listdir(path) if f.lower().endswith(IMG)), key=natural)
+    st = os.stat(path)
+    folder = os.path.join(CACHE, "local", hashlib.sha1(f"{path}:{st.st_size}:{int(st.st_mtime)}".encode()).hexdigest()[:20])
+    done = os.path.join(folder, ".complete")
+    if not os.path.exists(done):
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        if path.lower().endswith(".pdf"):
+            subprocess.run(["pdftoppm", "-r", "130", "-jpeg", "-jpegopt", "quality=88", path, os.path.join(folder, "p")], check=True)
+        else:
+            subprocess.run(["bsdtar", "-xf", path, "-C", folder], check=True)
+        open(done, "w").close()
+    files = []
+    for root, _, fs in os.walk(folder):
+        if "__MACOSX" in root:
+            continue
+        files += [os.path.join(root, f) for f in fs if f.lower().endswith(IMG) and not f.startswith(".")]
+    return sorted(files, key=lambda p: natural(os.path.relpath(p, folder)))
+
+
+def local_cover(series_path, first):
+    dest = os.path.join(CACHE, "covers", "local-" + hashlib.sha1(first.encode()).hexdigest()[:16] + ".jpg")
+    if os.path.exists(dest):
+        return dest
+    # a cover.jpg / folder.jpg next to the chapters wins
+    if os.path.isdir(series_path):
+        for n in os.listdir(series_path):
+            if os.path.splitext(n)[0].lower() in ("cover", "folder", "poster") and n.lower().endswith(IMG):
+                return os.path.join(series_path, n)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    src = None
+    tmp = dest + ".src"
+    try:
+        if os.path.isdir(first):
+            imgs = extract(first)
+            src = imgs[0] if imgs else None
+        elif first.lower().endswith(".pdf"):
+            subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-scale-to", "400", "-jpeg", "-singlefile", first, tmp], check=True)
+            src = tmp + ".jpg"
+        else:
+            entries = list_archive(first)
+            if entries:
+                with open(tmp, "wb") as f:
+                    subprocess.run(["bsdtar", "-xOf", first, entries[0]], stdout=f, check=True)
+                src = tmp
+        if src:
+            subprocess.run(["magick", src, "-thumbnail", "300x450^", "-gravity", "center", "-extent", "300x450", dest],
+                           check=True, stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+    finally:
+        for t in (tmp, tmp + ".jpg"):
+            if os.path.exists(t):
+                os.remove(t)
+    return dest if os.path.exists(dest) else ""
+
+
+def local_library():
+    os.makedirs(LIB, exist_ok=True)
+    series = []
+    for n in sorted(os.listdir(LIB), key=natural):
+        p = os.path.join(LIB, n)
+        if n.startswith(".") or (os.path.isfile(p) and not is_chapter_file(n)):
+            continue
+        chs = local_chapters(p)
+        if not chs:
+            continue
+        title = os.path.splitext(n)[0] if os.path.isfile(p) else n
+        series.append({"id": key_for(p), "source": "local", "title": title, "chapterCount": len(chs),
+                       "cover": local_cover(p, chs[0]), "added": int(os.path.getmtime(p))})
+    return series
+
+
+def local_series(key):
+    p = path_for(key)
+    chs = local_chapters(p)
+    title = os.path.splitext(os.path.basename(p))[0] if os.path.isfile(p) else os.path.basename(p)
+    return {"id": key, "source": "local", "title": title, "cover": local_cover(p, chs[0]) if chs else "",
+            "description": "", "authors": [], "tags": [], "status": "", "path": p,
+            "chapters": [{"id": key_for(c), "num": chapter_num(chapter_label(c, p)), "title": chapter_label(c, p),
+                          "volume": "", "pages": 0, "group": "", "external": "", "date": ""} for c in chs]}
+
+
+def clean(mb):
+    entries = []
+    for sub in ("md", "local"):
+        d = os.path.join(CACHE, sub)
+        if not os.path.isdir(d):
+            continue
+        for n in os.listdir(d):
+            p = os.path.join(d, n)
+            size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs)
+            entries.append((os.path.getmtime(p), size, p))
+    total = sum(e[1] for e in entries)
+    removed = 0
+    for _, size, p in sorted(entries):
+        if total <= mb * 1e6:
+            break
+        shutil.rmtree(p, ignore_errors=True)
+        total -= size
+        removed += 1
+    return {"removed": removed, "bytes": total}
+
+
+def main():
+    a = sys.argv[1:]
+    cmd = a[0] if a else "help"
+    try:
+        if cmd == "local":
+            out(local_library())
+        elif cmd == "search" and len(a) >= 2:
+            # no language filter here: show the series even if it isn't translated into LANG yet
+            out(md_list({"title": a[1], "order[relevance]": "desc"}, "", a[2] if len(a) > 2 else "en"))
+        elif cmd == "popular":
+            out(md_list({"order[followedCount]": "desc"}, a[1] if len(a) > 1 else "en"))
+        elif cmd == "series" and len(a) >= 2:
+            sid, lang = a[1], a[2] if len(a) > 2 else "en"
+            out(local_series(sid) if sid.startswith("local:") else md_series(sid.removeprefix("md:"), lang))
+        elif cmd == "pages" and len(a) == 2:
+            cid = a[1]
+            pages = extract(path_for(cid)) if cid.startswith("local:") else md_pages(cid.removeprefix("mdch:"))
+            # touch so `clean` keeps recently read chapters
+            if pages and pages[0].startswith(CACHE):
+                os.utime(os.path.dirname(pages[0]))
+            out({"chapter": cid, "pages": pages})
+        elif cmd == "updates" and len(a) >= 2:
+            out(md_updates(a[1], a[2:]))
+        elif cmd == "clean":
+            out(clean(int(a[1]) if len(a) > 1 else 2000))
+        else:
+            print(__doc__.strip())
+            sys.exit(0 if cmd in ("help", "-h", "--help") else 2)
+    except Exception as e:      # the shell shows the message instead of hanging
+        out({"error": str(e) or type(e).__name__})
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

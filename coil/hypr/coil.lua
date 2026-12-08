@@ -26,6 +26,7 @@ hl.bind(mod .. " + O",         ipc("panel toggle services"),                    
 hl.bind(mod .. " + G",         ipc("panel toggle games"),                        d("Game launcher"))
 hl.bind(mod .. " + T",         ipc("panel toggle trading"),                      d("Trading bot dashboard"))
 hl.bind(mod .. " + D",         ipc("panel toggle downloads"),                    d("Downloads (sorter, undo, clean up)"))
+hl.bind(mod .. " + B",         ipc("panel toggle manga"),                        d("Manga (library, MangaDex, reader)"))
 hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, Gentoo)"))
 local function wd(text) return { description = "Wallpaper: " .. text } end
 hl.bind(mod .. " + W",         ipc("panel toggle walls"), wd("Open wallpaper switcher"))

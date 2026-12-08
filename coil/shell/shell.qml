@@ -32,6 +32,8 @@ ShellRoot {
     GameLauncher {}
     TradingPanel {}
     DownloadsPanel {}
+    MangaPanel {}
+    MangaReader {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -62,5 +64,6 @@ ShellRoot {
         Portage.overview;      // Gentoo counts for Settings
         Games.gameMode;        // game library + game mode
         Trading.available;     // trading bot dashboard + bar badge
+        Manga.lang;            // manga library + new-chapter checks
     }
 }
