@@ -29,6 +29,7 @@ hl.bind(mod .. " + D",         ipc("panel toggle downloads"),                   
 hl.bind(mod .. " + B",         ipc("panel toggle manga"),                        d("Manga (library, MangaDex, reader)"))
 hl.bind(mod .. " + Y",         hl.dsp.exec_cmd(home .. "/.local/bin/coil-voice listen"), d("Voice command (say it, then wait)"))
 hl.bind(mod .. " + SHIFT + Y", hl.dsp.exec_cmd(home .. "/.local/bin/coil-voice wake toggle"), d("Voice: \"hey coil\" wake word on/off"))
+hl.bind(mod .. " + U",         ipc("briefing open"),                             d("Daily briefing (weather, school, bot, manga)"))
 hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, Gentoo)"))
 local function wd(text) return { description = "Wallpaper: " .. text } end
 hl.bind(mod .. " + W",         ipc("panel toggle walls"), wd("Open wallpaper switcher"))

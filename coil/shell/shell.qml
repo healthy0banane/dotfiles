@@ -35,6 +35,7 @@ ShellRoot {
     MangaPanel {}
     MangaReader {}
     VoicePill {}
+    BriefingPanel {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -67,5 +68,6 @@ ShellRoot {
         Trading.available;     // trading bot dashboard + bar badge
         Manga.lang;            // manga library + new-chapter checks
         Voice.state;           // voice control status
+        Briefing.auto;         // daily briefing (pops up once each morning)
     }
 }

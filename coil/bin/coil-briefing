@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""coil-briefing — data for coil's daily briefing (SUPER+U, "hey coil, good morning").
+
+  coil-briefing            weather, school plan, homework and disk space as JSON
+  coil-briefing city NAME  set the weather city (default: from the time zone)
+
+Weather comes from Open-Meteo (no account; only the city's coordinates are sent)
+and is cached for 30 minutes. School data is read from the Obsidian vault
+(~/school by default): today's line of the "Lernplan" note, the countdown to the
+test named in it, and open "- [ ]" tasks.
+Settings: ~/.local/state/coil/briefing.json {"city", "vault"}
+"""
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+HOME = os.path.expanduser("~")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "coil", "briefing.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "coil", "briefing-weather.json")
+UA = {"User-Agent": "coil-briefing/1.0"}
+
+# WMO weather codes → (words, symbol)
+WMO = {
+    0: ("clear sky", "☀"), 1: ("mostly clear", "🌤"), 2: ("partly cloudy", "⛅"), 3: ("overcast", "☁"),
+    45: ("fog", "🌫"), 48: ("freezing fog", "🌫"), 51: ("light drizzle", "🌦"), 53: ("drizzle", "🌦"),
+    55: ("heavy drizzle", "🌧"), 56: ("freezing drizzle", "🌧"), 57: ("freezing drizzle", "🌧"),
+    61: ("light rain", "🌦"), 63: ("rain", "🌧"), 65: ("heavy rain", "🌧"), 66: ("freezing rain", "🌧"),
+    67: ("freezing rain", "🌧"), 71: ("light snow", "🌨"), 73: ("snow", "🌨"), 75: ("heavy snow", "❄"),
+    77: ("snow grains", "🌨"), 80: ("rain showers", "🌦"), 81: ("rain showers", "🌧"), 82: ("violent showers", "⛈"),
+    85: ("snow showers", "🌨"), 86: ("heavy snow showers", "❄"), 95: ("thunderstorm", "⛈"),
+    96: ("thunderstorm with hail", "⛈"), 99: ("thunderstorm with hail", "⛈"),
+}
+
+
+def settings():
+    s = {"city": "", "vault": "~/school"}
+    try:
+        with open(STATE) as f:
+            s.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    if not s["city"]:
+        try:
+            s["city"] = os.path.realpath("/etc/localtime").split("/")[-1].replace("_", " ")
+        except OSError:
+            s["city"] = "Vienna"
+    return s
+
+
+def save(s):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(STATE + ".tmp", STATE)
+
+
+def fetch(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=10) as r:
+        return json.load(r)
+
+
+def weather(city):
+    try:
+        with open(CACHE) as f:
+            c = json.load(f)
+        if c.get("city") == city and time.time() - c.get("time", 0) < 1800:
+            return c["data"]
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        g = fetch("https://geocoding-api.open-meteo.com/v1/search?" + urllib.parse.urlencode({"name": city, "count": 1}))
+        place = (g.get("results") or [None])[0]
+        if not place:
+            return {"error": f"unknown city: {city}"}
+        f = fetch("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+            "latitude": place["latitude"], "longitude": place["longitude"], "timezone": "auto", "forecast_days": 2,
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+        }))
+    except (OSError, ValueError) as e:
+        return {"error": f"no weather: {e}"}
+    cur, day = f["current"], f["daily"]
+    code = cur.get("weather_code", 0)
+    words, sym = WMO.get(code, ("", "·"))
+    tcode = day["weather_code"][1]
+    data = {
+        "city": place["name"], "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
+        "wind": round(cur["wind_speed_10m"]), "code": code, "words": words, "symbol": sym,
+        "high": round(day["temperature_2m_max"][0]), "low": round(day["temperature_2m_min"][0]),
+        "rain": day["precipitation_probability_max"][0] or 0,
+        "sunrise": day["sunrise"][0][-5:], "sunset": day["sunset"][0][-5:],
+        "tomorrow": {"high": round(day["temperature_2m_max"][1]), "low": round(day["temperature_2m_min"][1]),
+                     "words": WMO.get(tcode, ("", ""))[0], "symbol": WMO.get(tcode, ("", "·"))[1],
+                     "rain": day["precipitation_probability_max"][1] or 0},
+    }
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    with open(CACHE, "w") as fh:
+        json.dump({"city": city, "time": time.time(), "data": data}, fh)
+    return data
+
+
+def clean_md(s):
+    s = re.sub(r"\[\[([^\]|]+)\|([^\]]+)\]\]", r"\2", s)
+    s = re.sub(r"\[\[([^\]]+)\]\]", r"\1", s)
+    return re.sub(r"[*_`]", "", s).strip()
+
+
+def school(vault):
+    vault = os.path.expanduser(vault)
+    if not os.path.isdir(vault):
+        return None
+    today = dt.date.today()
+    out = {"vault": os.path.basename(vault), "today": None, "exam": None, "tasks": []}
+    plans = sorted(glob.glob(os.path.join(vault, "**", "Lernplan*.md"), recursive=True))
+    for plan in plans:
+        text = open(plan, encoding="utf-8", errors="replace").read()
+        m = re.search(r"(Schularbeit|Test|Prüfung|Exam)\w*\s+am\s+\w+\.?,?\s+(\d{1,2})\.(\d{1,2})\.", text)
+        if m:
+            d = dt.date(today.year, int(m.group(3)), int(m.group(2)))
+            if d < today - dt.timedelta(days=1):
+                d = d.replace(year=today.year + 1)
+            name = re.search(r"([\wÄÖÜäöüß-]*" + m.group(1) + r")", text)
+            out["exam"] = {"date": d.isoformat(), "days": (d - today).days, "what": m.group(1),
+                           "title": name.group(1) if name else m.group(1),
+                           "note": os.path.splitext(os.path.relpath(plan, vault))[0]}
+        for line in text.splitlines():
+            r = re.match(r"\s*- \[( |x|X)\]\s+\*\*\w+\.?\s+(\d{1,2})\.(\d{1,2})\.\*\*\s*[–-]?\s*(.*)", line)
+            if r and int(r.group(2)) == today.day and int(r.group(3)) == today.month:
+                out["today"] = {"text": clean_md(r.group(4)), "done": r.group(1) != " ",
+                                "note": os.path.splitext(os.path.relpath(plan, vault))[0]}
+    for f in glob.glob(os.path.join(vault, "**", "*.md"), recursive=True):
+        rel = os.path.relpath(f, vault)
+        if rel.startswith(("Templates", ".")) or os.path.basename(f).startswith("Lernplan"):
+            continue
+        try:
+            for line in open(f, encoding="utf-8", errors="replace"):
+                r = re.match(r"\s*- \[ \]\s+(.+)", line)
+                if r and len(out["tasks"]) < 8:
+                    out["tasks"].append({"text": clean_md(r.group(1)), "note": os.path.splitext(rel)[0]})
+        except OSError:
+            continue
+    return out
+
+
+def disks():
+    res = []
+    for path, label in ((HOME, "home"), ("/", "system")):
+        try:
+            u = shutil.disk_usage(path)
+        except OSError:
+            continue
+        if res and u.total == res[0]["total"]:
+            continue                      # same filesystem
+        res.append({"label": label, "total": u.total, "free": u.free, "used": u.used / u.total})
+    return res
+
+
+def main():
+    a = sys.argv[1:]
+    s = settings()
+    if a and a[0] == "city" and len(a) > 1:
+        s["city"] = " ".join(a[1:])
+        save(s)
+        try:
+            os.remove(CACHE)
+        except OSError:
+            pass
+        print("weather city:", s["city"])
+        return
+    if a and a[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    up = 0
+    try:
+        up = float(open("/proc/uptime").read().split()[0])
+    except OSError:
+        pass
+    json.dump({"weather": weather(s["city"]), "school": school(s["vault"]), "disks": disks(), "uptime": up,
+               "city": s["city"]}, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -87,6 +87,7 @@ PANELS = {
     "wallpapers": "walls", "wallpaper": "walls", "wallpaper picker": "walls", "hintergrundbilder": "walls",
     "keybinds": "keys", "shortcuts": "keys", "key binds": "keys",
     "power menu": "power", "hub": "hub", "control hub": "hub", "services": "services",
+    "briefing": "briefing", "daily briefing": "briefing",
 }
 SITES = {
     "youtube": "https://www.youtube.com", "github": "https://github.com", "lichess": "https://lichess.org",
@@ -229,6 +230,8 @@ def parse(text, lang="en"):
         secs = n * (3600 if unit.startswith(("hour", "stunde")) else 1 if unit.startswith(("sec", "sekunde")) else 60)
         label = f"{r.group(1)} {unit}{'s' if n != 1 and unit.isascii() and not unit.endswith('s') else ''}"
         return {"do": "timer", "seconds": int(secs), "label": label, "say": f"Timer set for {label}"}
+    if m(r"(?:good morning|morning|guten morgen|morgen|briefing|daily briefing|morning briefing|whats my day|what is my day|how(?:s| is) my day(?: looking)?|what do i have today|was steht heute an|wie sieht mein tag aus)"):
+        return {"do": "briefing", "say": "Here's your day"}
     if s(r"\b(?:what time|whats the time|what is the time|wie spät|wieviel uhr|wie viel uhr)\b") or m(r"(?:time|uhrzeit)"):
         return {"do": "time", "say": ""}
     if s(r"\b(?:what day|whats the date|what is the date|which day|welcher tag|welches datum|datum)\b"):
@@ -664,6 +667,9 @@ def execute(a, lang="en"):
     if do == "song":
         ok, reply = play_song(a["query"])
         return ok, reply, False
+    if do == "briefing":
+        r = sh(QS + ["briefing", "read"])
+        return (r is not None and r.returncode == 0), a["say"], False
     if do == "claude":
         ok, reply = start_claude(a)
         return ok, reply, False
@@ -706,6 +712,7 @@ Actions (use only these; at most 4 steps):
 - {"do":"claude","mode":"continue"}                continue the last Claude Code session
 - {"do":"panel","name":"settings|games|manga|trading|downloads|launcher|walls|keys|power|hub|services"}  open a coil window
 - {"do":"wallpaper"} (next wallpaper) | {"do":"bot"} (trading bot status) | {"do":"time"} | {"do":"date"}
+- {"do":"briefing"}                                show + read out the daily briefing (weather, school, bot, manga, system)
 - {"do":"timer","seconds":N,"label":"<e.g. 5 minutes>"}
 - {"do":"url","url":"https://..."}                 open a website or a web search
 - {"do":"say","text":"<answer>"}                   just answer (short facts, jokes, small talk; 1-2 sentences)
@@ -715,7 +722,7 @@ Never invent actions. Tasks for Claude Code keep the user's meaning and wording.
 
 ALLOWED = {"app", "game", "song", "media", "nowplaying", "volume", "volstep", "mute", "workspace", "close", "lock",
            "nightlight", "dnd", "clearnotifs", "screenshot", "screenshot_claude", "claude", "panel", "wallpaper",
-           "bot", "time", "date", "timer", "url", "say"}
+           "bot", "time", "date", "timer", "url", "say", "briefing"}
 
 
 def smart_plan(text, cfg):
