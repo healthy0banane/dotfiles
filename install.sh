@@ -71,6 +71,9 @@ if [ -L "$CFG/cava/config" ] || [ ! -e "$CFG/cava/config" ]; then
 	say "wrote  $CFG/cava/config"
 fi
 link "$HERE/apps/coil-disk/coil-disk.desktop"   "$DATA/applications/coil-disk.desktop"
+link "$HERE/apps/claude/claude-app"              "$HOME/.local/bin/claude-app"
+link "$HERE/apps/claude/claude-app.desktop"      "$DATA/applications/claude-app.desktop"
+link "$HERE/apps/claude/claude-app.svg"          "$DATA/icons/hicolor/scalable/apps/claude-app.svg"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" || true
 command -v playerctl >/dev/null 2>&1 || warn "playerctl not found — media keys need playerctl"

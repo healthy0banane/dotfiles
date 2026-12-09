@@ -17,7 +17,8 @@ It offers to install what's missing (with paru / yay if you have one, for the AU
 
 Or download a release tarball, extract it, and run `./install.sh`.
 
-Also installs a SoundCloud desktop app (Brave `--app` window, SUPER+ALT+S)
+Also installs a SoundCloud desktop app (Brave `--app` window, SUPER+ALT+S),
+a Claude app (claude.ai in its own window, `claude-app`)
 and a cava visualizer config (SUPER+ALT+V). Needs playerctl and cava
 (`media-sound/playerctl`, `media-sound/cava` on Gentoo).
 

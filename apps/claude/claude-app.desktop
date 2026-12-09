@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Claude
+GenericName=AI Assistant
+Comment=Chat with Claude (claude.ai in its own window)
+Exec=/home/healthy/.local/bin/claude-app
+Icon=claude-app
+StartupWMClass=brave-claude.ai__-Default
+Terminal=false
+Categories=Network;
+Keywords=ai;chat;assistant;claude;
