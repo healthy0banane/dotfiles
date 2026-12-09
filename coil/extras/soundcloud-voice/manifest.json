@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Coil: play SoundCloud songs by voice",
+  "version": "1.0",
+  "description": "When coil's voice control opens a SoundCloud song (the link ends in #coil-play), press its Play button. Does nothing on any other page.",
+  "content_scripts": [
+    {
+      "matches": ["https://soundcloud.com/*"],
+      "js": ["play.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

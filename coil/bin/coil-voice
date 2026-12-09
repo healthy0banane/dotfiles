@@ -8,6 +8,7 @@
   coil-voice wake on|off|toggle    "hey coil" wake word (off by default)
   coil-voice run TEXT              do TEXT as if it had been said
   coil-voice parse TEXT            show what TEXT would do, without doing it
+  coil-voice plan TEXT             the same, asking Claude when the fast path doesn't know it
 
 Speech never leaves the PC: Vosk spots the wake word, Whisper (faster-whisper)
 turns the command into text, and nothing is recorded to disk. The microphone
@@ -49,7 +50,7 @@ SOUND_START = "/usr/share/sounds/freedesktop/stereo/message.oga"
 
 
 def settings():
-    s = {"wake": False, "lang": "en", "model": "base", "speak": True}
+    s = {"wake": False, "lang": "en", "model": "base", "speak": True, "smart": True, "smart_model": "haiku"}
     try:
         with open(SETTINGS) as f:
             s.update(json.load(f))
@@ -207,6 +208,13 @@ def parse(text, lang="en"):
 
     if m(r"(?:cancel|never ?mind|nothing|stop listening|forget it|abbrechen|vergiss es|nichts)"):
         return {"do": "none", "say": "OK"}
+    if m(r"(?:stop|halt|stopp|shut up|be quiet|sei still|ruhe)"):
+        return {"do": "media", "cmd": "pause", "say": "Paused"}
+    r = s(r"\b(?:screenshot|screen ?shot|ss|bildschirmfoto|screen)\b.*\b(?:claude|claud|cloud)\b")
+    if r:
+        task = re.sub(r"(?i)^.*?\b(?:claude|claud|cloud)(?: code)?\b[\s,]*(?:and |und |to |zu )?(?:ask |tell |frag |sag )?(?:it |him |ihn )?", "",
+                      re.sub(r"(?i)^\W*(?:hey|ok|okay|hallo)\s+(?:coil|coal|cole)\b\W*", "", text.strip())).strip(" .,")
+        return {"do": "screenshot_claude", "task": task, "say": "Sending a screenshot to Claude Code"}
     c = claude_command(normalize(text, numbers=False))
     if c:
         if c.get("task"):
@@ -282,6 +290,13 @@ def parse(text, lang="en"):
     r = m(r"(?:open|show|show me|launch|öffne|zeig(?:e)?(?: mir)?|mach) (?:the |my |die |den |meine |das )?(.+?)(?: panel| window| auf)?")
     if r and r.group(1) in PANELS:
         return {"do": "panel", "name": PANELS[r.group(1)], "say": "Opening " + r.group(1)}
+    # songs (SoundCloud)
+    r = m(r"(?:play|spiele?|spiel) (?:the song |song |the track |das lied |den song |das stück )(.+?)(?: on soundcloud| auf soundcloud)?") \
+        or m(r"(?:play|spiele?|spiel) (.+?) (?:on|auf) soundcloud") \
+        or m(r"(?:play|spiele?|spiel) (?:something|some songs|songs|music|musik|etwas|was|lieder) (?:by|from|von) (.+)") \
+        or m(r"(?:play|spiele?|spiel) (.+? by .+)")
+    if r:
+        return {"do": "song", "query": r.group(1).replace(" by ", " "), "say": "Looking for " + r.group(1)}
     # games
     r = m(r"(?:play|launch|start|spiele?|starte) (?:the game |game |das spiel )?(.+)")
     if r and r.group(1) not in ("music", "musik"):
@@ -291,6 +306,8 @@ def parse(text, lang="en"):
         a = find_app(r.group(1))
         if a and t.startswith(("play", "spiel")):
             return {"do": "app", "id": a[1], "say": "Starting " + a[0]}
+        if t.startswith(("play", "spiel")):
+            return {"do": "song", "query": r.group(1), "say": "Looking for " + r.group(1)}
     # apps and websites
     r = m(r"(?:open|launch|start|run|go to|öffne|starte|mach) (?:the |my |die |den |das )?(.+?)(?: auf)?")
     if r:
@@ -397,6 +414,106 @@ def start_claude(a):
     return True, a["say"] + ("" if a["mode"] != "new" else " in " + where.replace(HOME, "~"))
 
 
+NOT_ORIGINAL = ("slowed", "reverb", "sped", "speed", "nightcore", "remix", "cover", "edit", "mashup", "8d",
+                "bass boosted", "loop", "instrumental", "karaoke", "live", "acoustic", "mix", "bootleg", "flip")
+
+
+def find_song(query):
+    """Best SoundCloud track for a spoken query → {id, title, artist} or None."""
+    ytdlp = os.path.join(VENV, "bin", "yt-dlp")
+    if not os.path.exists(ytdlp):
+        raise RuntimeError("yt-dlp missing: run coil-voice setup")
+    r = subprocess.run([ytdlp, "--flat-playlist", "-J", "--no-warnings", f"scsearch8:{query}"],
+                       capture_output=True, text=True, timeout=30)
+    try:
+        entries = json.loads(r.stdout).get("entries") or []
+    except ValueError:
+        return None
+    q = query.lower()
+    qwords = set(re.findall(r"\w+", q))
+    best, top = None, -1e9
+    for i, e in enumerate(entries):
+        m = re.search(r"(\d+)$", e.get("url") or "")
+        if not m:
+            continue
+        title, artist, dur = (e.get("title") or ""), (e.get("uploader") or ""), e.get("duration") or 0
+        tl = title.lower()
+        score = -i
+        if dur and dur < 60:
+            score -= 100                      # Go+ previews are 30 s clips
+        if dur > 600:
+            score -= 5
+        if any(w in tl and w not in q for w in NOT_ORIGINAL):
+            score -= 6
+        if qwords & set(re.findall(r"\w+", artist.lower())):
+            score += 3
+        if re.sub(r"\W+", " ", tl).strip() in q:
+            score += 2
+        if score > top:
+            best, top = {"id": m.group(1), "title": title, "artist": artist}, score
+    return best
+
+
+APP_CLASS = "brave-soundcloud.com__"      # Brave names --app windows after their URL
+
+
+def brave_bin():
+    for b in ("brave-browser-stable", "brave-browser", "brave-bin", "brave", "brave-origin"):
+        p = shutil.which(b)
+        if p:
+            return p
+    p = HOME + "/.local/bin/brave-origin"
+    return p if os.access(p, os.X_OK) else None
+
+
+def soundcloud_windows():
+    r = sh(["hyprctl", "clients", "-j"])
+    try:
+        return [c["address"] for c in json.loads(r.stdout) if c.get("class", "").startswith(APP_CLASS)]
+    except (AttributeError, ValueError, KeyError):
+        return []
+
+
+def play_song(query):
+    """Open the song in your SoundCloud app (same Brave profile and login as ~/.local/bin/soundcloud).
+    The coil extension (extras/soundcloud-voice) presses Play when the link ends in #coil-play."""
+    try:
+        song = find_song(query)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
+        return False, f"SoundCloud search failed: {e}"
+    if not song:
+        return False, f"I couldn't find {query} on SoundCloud"
+    r = sh([os.path.join(VENV, "bin", "yt-dlp"), "-J", "--no-warnings", "--skip-download",
+            f"https://api.soundcloud.com/tracks/{song['id']}"], timeout=30)
+    try:
+        page = json.loads(r.stdout)["webpage_url"]
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return False, "SoundCloud didn't give me the song's page"
+    brave = brave_bin()
+    if not brave:
+        return False, "Brave isn't installed"
+    old = soundcloud_windows()
+    sh(["playerctl", "--all-players", "pause"])
+    detach([brave, "--ozone-platform=wayland", f"--app={page}#coil-play"])
+
+    # keep one SoundCloud window: once the new one is up, close the old ones
+    def tidy():
+        for _ in range(40):
+            time.sleep(0.25)
+            if set(soundcloud_windows()) - set(old):
+                break
+        else:
+            return
+        for addr in old:
+            dispatch(f'hl.dsp.window.close({{ window = "address:{addr}" }})')
+    threading.Thread(target=tidy, daemon=True).start()
+
+    title = song["title"]
+    if song["artist"] and song["artist"].lower() not in title.lower():
+        title += " by " + song["artist"]
+    return True, "Playing " + title
+
+
 def _q(s):
     import urllib.parse
     return urllib.parse.quote_plus(s)
@@ -426,6 +543,22 @@ def speak(text, lang):
     if not text or not shutil.which("espeak-ng"):
         return
     detach(["espeak-ng", "-v", "de" if lang == "de" else "en-us+f3", "-s", "165", text])
+
+
+def take_screenshot():
+    """Screenshot of the focused monitor → path, or None."""
+    folder = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True).stdout.strip() or HOME + "/Pictures"
+    folder = os.path.join(folder, "Screenshots")
+    os.makedirs(folder, exist_ok=True)
+    mon = ""
+    r = sh(["hyprctl", "monitors", "-j"])
+    try:
+        mon = next(m["name"] for m in json.loads(r.stdout) if m.get("focused"))
+    except (AttributeError, ValueError, StopIteration):
+        pass
+    path = os.path.join(folder, time.strftime("screenshot-%Y-%m-%d-%H%M%S.png"))
+    r = sh(["grim"] + (["-o", mon] if mon else []) + [path])
+    return path if r is not None and r.returncode == 0 and os.path.exists(path) else None
 
 
 def dispatch(lua):
@@ -485,22 +618,22 @@ def execute(a, lang="en"):
         sh(QS + ["notifs", "clear"])
         return True, a["say"], False
     if do == "screenshot":
-        folder = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True).stdout.strip() or HOME + "/Pictures"
-        folder = os.path.join(folder, "Screenshots")
-        os.makedirs(folder, exist_ok=True)
-        mon = ""
-        r = sh(["hyprctl", "monitors", "-j"])
-        try:
-            mon = next(m["name"] for m in json.loads(r.stdout) if m.get("focused"))
-        except (AttributeError, ValueError, StopIteration):
-            pass
-        path = os.path.join(folder, time.strftime("screenshot-%Y-%m-%d-%H%M%S.png"))
-        r = sh(["grim"] + (["-o", mon] if mon else []) + [path])
-        if r is None or r.returncode != 0:
+        path = take_screenshot()
+        if not path:
             return False, "Screenshot failed", False
         detach(["sh", "-c", f"wl-copy < '{path}'"])
         notify("Screenshot saved", path.replace(HOME, "~"), "camera-photo")
         return True, a["say"], False
+    if do == "screenshot_claude":
+        path = take_screenshot()
+        if not path:
+            return False, "Screenshot failed", False
+        task = (a.get("task") or "").strip() or "What do you see on my screen? Is anything wrong?"
+        ok, reply = start_claude({"mode": "ask", "task": f"{task}\n\nHere is a screenshot of my screen right now: {path}",
+                                  "say": "Sent your screenshot to Claude Code"})
+        return ok, reply, False
+    if do == "say":
+        return True, a.get("text") or a.get("say") or "", True
     if do == "wallpaper":
         sh(QS + ["wallpaper", "next"])
         return True, a["say"], False
@@ -528,6 +661,9 @@ def execute(a, lang="en"):
     if do == "url":
         detach(["xdg-open", a["url"]])
         return True, a["say"], False
+    if do == "song":
+        ok, reply = play_song(a["query"])
+        return ok, reply, False
     if do == "claude":
         ok, reply = start_claude(a)
         return ok, reply, False
@@ -542,6 +678,158 @@ def execute(a, lang="en"):
         t.start()
         return True, a["say"], False
     return False, "?", False
+
+
+# ── smart mode: Claude plans what the sentence means ─────────────────────
+
+BRAIN_PROMPT = """You are the brain of "coil", a voice assistant on the user's Linux desktop (Gentoo, Hyprland).
+Turn ONE spoken request (speech-to-text, may contain mistakes, English or German) into a short plan of actions.
+Reply with JSON only, no prose, no code fences:
+{"steps": [ {"do": "...", ...}, ... ], "say": "a short reply to show/speak (same language as the request)"}
+
+Actions (use only these; at most 4 steps):
+- {"do":"app","name":"<app name>"}                 open an application
+- {"do":"game","name":"<game>"}                    start a game
+- {"do":"song","query":"<song and/or artist>"}     play a song on SoundCloud
+- {"do":"media","cmd":"play|pause|next|previous"}  control the music that is playing
+- {"do":"nowplaying"}                              say what song is playing
+- {"do":"volume","to":0-100} | {"do":"volstep","by":-30..30} | {"do":"mute","on":true|false}
+- {"do":"workspace","n":1-10}                      switch workspace
+- {"do":"close"}                                   close the focused window
+- {"do":"lock"}                                    lock the screen
+- {"do":"nightlight","on":true|false} | {"do":"dnd"} (toggle do-not-disturb) | {"do":"clearnotifs"}
+- {"do":"screenshot"}                              save a screenshot
+- {"do":"screenshot_claude","task":"<the question, in the user's own words, first person>"}
+                                                   screenshot + open Claude Code with it (for "send my screen to Claude")
+- {"do":"claude","mode":"new","task":"<what to build, first person>","slug":"<short-folder-name>"}  new coding project in Claude Code
+- {"do":"claude","mode":"ask","task":"<request, first person>"}   open Claude Code for a task on this PC (files, system, code)
+- {"do":"claude","mode":"continue"}                continue the last Claude Code session
+- {"do":"panel","name":"settings|games|manga|trading|downloads|launcher|walls|keys|power|hub|services"}  open a coil window
+- {"do":"wallpaper"} (next wallpaper) | {"do":"bot"} (trading bot status) | {"do":"time"} | {"do":"date"}
+- {"do":"timer","seconds":N,"label":"<e.g. 5 minutes>"}
+- {"do":"url","url":"https://..."}                 open a website or a web search
+- {"do":"say","text":"<answer>"}                   just answer (short facts, jokes, small talk; 1-2 sentences)
+
+Rules: prefer the simplest plan. If the request can't be done with these actions, use one "say" step explaining briefly.
+Never invent actions. Tasks for Claude Code keep the user's meaning and wording. "say" is short and friendly."""
+
+ALLOWED = {"app", "game", "song", "media", "nowplaying", "volume", "volstep", "mute", "workspace", "close", "lock",
+           "nightlight", "dnd", "clearnotifs", "screenshot", "screenshot_claude", "claude", "panel", "wallpaper",
+           "bot", "time", "date", "timer", "url", "say"}
+
+
+def smart_plan(text, cfg):
+    """Ask Claude (headless, no tools, no files) what the sentence means → {"steps": [...], "say": ...} or None."""
+    exe = claude_bin()
+    if not exe:
+        return None
+    cwd = os.path.join(DATA, "brain")
+    os.makedirs(cwd, exist_ok=True)
+    apps_hint = ", ".join(sorted({n for n, _, _ in apps()})[:80])
+    games_hint = ", ".join(n for _, n in games())
+    prompt = f"Installed apps: {apps_hint}\nGames: {games_hint}\nTime: {time.strftime('%A %H:%M')}\n\nRequest: {text}"
+    try:
+        r = subprocess.run([exe, "-p", "--model", cfg.get("smart_model") or "haiku", "--tools", "", "--strict-mcp-config",
+                            "--setting-sources", "", "--no-session-persistence", "--output-format", "json",
+                            "--system-prompt", BRAIN_PROMPT, prompt],
+                           cwd=cwd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        out = json.loads(r.stdout)
+        if out.get("is_error"):
+            return None
+        body = out.get("result", "")
+        body = body[body.index("{"):body.rindex("}") + 1]
+        plan = json.loads(body)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    steps = [st for st in plan.get("steps", []) if isinstance(st, dict) and st.get("do") in ALLOWED][:4]
+    return {"steps": steps, "say": str(plan.get("say") or "")}
+
+
+def step_to_action(st):
+    """A planned step → the same action dicts the fast path produces (names are resolved here)."""
+    do = st["do"]
+    if do == "app":
+        a = find_app(str(st.get("name", "")))
+        if a:
+            return {"do": "app", "id": a[1], "say": "Opening " + a[0]}
+        g = find_game(str(st.get("name", "")).lower())
+        return {"do": "game", "key": g[0], "say": "Starting " + g[1]} if g else {"do": "unknown", "say": f"I couldn't find {st.get('name')}"}
+    if do == "game":
+        g = find_game(str(st.get("name", "")).lower())
+        if g:
+            return {"do": "game", "key": g[0], "say": "Starting " + g[1]}
+        a = find_app(str(st.get("name", "")))
+        return {"do": "app", "id": a[1], "say": "Starting " + a[0]} if a else {"do": "unknown", "say": f"I couldn't find {st.get('name')}"}
+    if do == "mute":
+        return {"do": "mute", "say": "Muted" if st.get("on", True) else "Unmuted"}
+    if do == "volume":
+        return {"do": "volume", "to": max(0, min(100, int(st.get("to", 50)))), "say": f"Volume {st.get('to')}%"}
+    if do == "volstep":
+        return {"do": "volstep", "by": max(-30, min(30, int(st.get("by", 10)))), "say": "Volume changed"}
+    if do == "workspace":
+        return {"do": "workspace", "n": max(1, min(10, int(st.get("n", 1)))), "say": f"Workspace {st.get('n')}"}
+    if do == "panel":
+        name = str(st.get("name", ""))
+        return {"do": "panel", "name": PANELS.get(name, name), "say": "Opening " + name} if PANELS.get(name, name) in set(PANELS.values()) else {"do": "unknown", "say": "?"}
+    if do == "url":
+        url = str(st.get("url", ""))
+        return {"do": "url", "url": url, "say": "Opening " + url} if url.startswith(("https://", "http://")) else {"do": "unknown", "say": "?"}
+    if do == "claude":
+        mode = st.get("mode") if st.get("mode") in ("new", "ask", "continue") else "ask"
+        a = {"do": "claude", "mode": mode, "task": str(st.get("task", "")), "say": "Starting Claude Code"}
+        if mode == "new":
+            a["slug"] = slugify(str(st.get("slug") or st.get("task") or "project"))
+        return a
+    if do == "timer":
+        return {"do": "timer", "seconds": max(1, int(st.get("seconds", 60))), "label": str(st.get("label", "")), "say": "Timer set"}
+    if do == "nightlight":
+        return {"do": "nightlight", "on": bool(st.get("on", True)), "say": "Night light"}
+    if do == "media":
+        cmd = st.get("cmd") if st.get("cmd") in ("play", "pause", "next", "previous") else "pause"
+        return {"do": "media", "cmd": cmd, "say": cmd.capitalize()}
+    if do == "song":
+        return {"do": "song", "query": str(st.get("query", "")), "say": ""}
+    return dict(st, say=st.get("say", ""))
+
+
+def run_plan(plan, lang):
+    """Run the steps in order → (ok, reply, speak?)."""
+    replies, ok_all, speak_it = [], True, False
+    for st in plan["steps"]:
+        a = step_to_action(st)
+        ok, reply, say = execute(a, lang)
+        ok_all &= ok
+        speak_it |= say
+        if not ok or a["do"] == "say":
+            replies.append(reply)
+        time.sleep(0.4)
+    reply = " ".join(r for r in replies if r) or plan["say"] or "Done"
+    if plan["say"] and plan["say"] not in reply and ok_all:
+        reply = plan["say"]
+    return ok_all, reply, speak_it
+
+
+def compound(text, action):
+    """Several requests in one sentence ("pause and open Discord") → let Claude plan it.
+    Not when "and" belongs to the thing itself (a search, a song, a Claude task)."""
+    if action["do"] in ("claude", "screenshot_claude", "url", "song", "none"):
+        return False
+    return bool(re.search(r"\b(?:and|then|also|after that|und|dann|danach|außerdem)\b|,", normalize(text, numbers=False)))
+
+
+def understand_and_do(text, cfg):
+    """Fast path first; anything unknown goes to Claude if smart mode is on → (ok, reply, speak?, via)."""
+    lang = cfg["lang"]
+    action = parse(text, lang)
+    smart = cfg.get("smart", True) and (action["do"] == "unknown" or compound(text, action))
+    if not smart:
+        ok, reply, say = execute(action, lang)
+        return ok, reply, say, ""
+    plan = smart_plan(text, cfg)
+    if not plan or not plan["steps"]:
+        return False, (plan or {}).get("say") or action["say"], False, "claude" if plan else ""
+    ok, reply, say = run_plan(plan, lang)
+    return ok, reply, say, "claude"
 
 
 # ── the daemon ───────────────────────────────────────────────────────────
@@ -654,7 +942,8 @@ class Daemon:
         a = self.np.frombuffer(audio, dtype=self.np.int16).astype(self.np.float32) / 32768.0
         names = ", ".join(n for n, _, _ in apps()[:60])
         prompt = ("Hey coil. Open Firefox. Volume 40. Next song. Workspace 3. Open settings. Set a timer for 5 minutes. "
-                  "Let Claude Code code me an anime app. Ask Claude to continue. "
+                  "Let Claude Code code me an anime app. Ask Claude to continue. Play Everlong by Foo Fighters. "
+                  "Screenshot my screen and send it to Claude Code. "
                   "Search for Gentoo. What time is it? Close this window. Apps: " + names)
         if self.cfg["lang"] == "de":
             prompt = "Hey coil. Öffne Firefox. Lautstärke 40. Nächstes Lied. Arbeitsfläche 3. Timer für 5 Minuten. Wie spät ist es? " + names
@@ -664,7 +953,8 @@ class Daemon:
 
     def handle(self, preroll=b""):
         self.cancel.clear()
-        self.set(state="listening", text="", reply="", ok=True, level=0)
+        self.cfg.update({k: v for k, v in settings().items() if k not in ("model", "wake")})
+        self.set(state="listening", text="", reply="", ok=True, level=0, via="")
         if os.path.exists(SOUND_START):
             detach(["paplay", "--volume=26000", SOUND_START])
         try:
@@ -685,11 +975,13 @@ class Daemon:
             self.set(state="done", ok=False, text=text, reply="I didn't catch that")
             return
         action = parse(text, self.cfg["lang"])
-        if action["do"] == "claude" and not self.confirm(text, action):
+        if action["do"] in ("claude", "screenshot_claude") and not self.confirm(text, action):
             self.set(state="done", ok=True, text=text, reply="Cancelled")
             return
-        ok, reply, say = execute(action, self.cfg["lang"])
-        self.set(state="done", ok=ok, text=text, reply=reply)
+        if self.cfg.get("smart", True) and (action["do"] == "unknown" or compound(text, action)):
+            self.set(state="thinking", text=text, via="claude")
+        ok, reply, say, via = understand_and_do(text, self.cfg)
+        self.set(state="done", ok=ok, text=text, reply=reply, via=via)
         if say and self.cfg["speak"]:
             speak(reply, self.cfg["lang"])
 
@@ -722,9 +1014,13 @@ class Daemon:
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(SOCK)
         os.chmod(SOCK, 0o600)
-        srv.listen(4)
+        srv.listen(8)
         while True:
             c, _ = srv.accept()
+            # one thread per request, so a slow "run" (asking Claude) doesn't block status / cancel
+            threading.Thread(target=self.client, args=(c,), daemon=True).start()
+
+    def client(self, c):
             with c:
                 msg = c.recv(4096).decode(errors="replace").strip()
                 cmd, _, arg = msg.partition(" ")
@@ -750,8 +1046,11 @@ class Daemon:
                 elif cmd == "status":
                     reply = json.dumps(self.status)
                 elif cmd == "run" and arg:
-                    ok, reply, say = execute(parse(arg, self.cfg["lang"]), self.cfg["lang"])
-                    self.set(state="done", ok=ok, text=arg, reply=reply)
+                    act = parse(arg, self.cfg["lang"])
+                    smart = self.cfg.get("smart", True) and (act["do"] == "unknown" or compound(arg, act))
+                    self.set(state="thinking", text=arg, reply="", via="claude" if smart else "")
+                    ok, reply, say, via = understand_and_do(arg, self.cfg)
+                    self.set(state="done", ok=ok, text=arg, reply=reply, via=via)
                     if say and self.cfg["speak"]:
                         speak(reply, self.cfg["lang"])
                 c.sendall(reply.encode())
@@ -802,10 +1101,10 @@ class Daemon:
 
 # ── client / setup ───────────────────────────────────────────────────────
 
-def send(msg):
+def send(msg, timeout=3):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        s.settimeout(3)
+        s.settimeout(timeout)
         s.connect(SOCK)
         s.sendall(msg.encode())
         return s.recv(65536).decode()
@@ -822,8 +1121,8 @@ def setup():
     if not os.path.exists(VPY):
         print("creating", VENV)
         subprocess.run([sys.executable, "-m", "venv", VENV], check=True)
-    print("installing vosk + faster-whisper (about 450 MB)…")
-    subprocess.run([VPY, "-m", "pip", "install", "-q", "--disable-pip-version-check", "vosk", "faster-whisper"], check=True)
+    print("installing vosk + faster-whisper + yt-dlp (about 460 MB)…")
+    subprocess.run([VPY, "-m", "pip", "install", "-q", "--disable-pip-version-check", "vosk", "faster-whisper", "yt-dlp"], check=True)
     lang = settings()["lang"]
     for code in sorted({"en", lang}):
         name = VOSK_MODELS.get(code)
@@ -873,8 +1172,13 @@ def main():
     elif cmd == "parse" and len(a) > 1:
         text = " ".join(a[1:])
         print(json.dumps({"heard": text, "normalized": normalize(text), **parse(text, settings()["lang"])}, ensure_ascii=False))
+    elif cmd == "plan" and len(a) > 1:
+        text = " ".join(a[1:])
+        fast = parse(text, settings()["lang"])
+        use_fast = fast["do"] != "unknown" and not compound(text, fast)
+        print(json.dumps({"fast": fast} if use_fast else {"claude": smart_plan(text, settings())}, ensure_ascii=False, indent=1))
     elif cmd == "run" and len(a) > 1:
-        r = send("run " + " ".join(a[1:]))      # in the daemon, so timers outlive this command
+        r = send("run " + " ".join(a[1:]), timeout=60)      # in the daemon, so timers outlive this command
         if r is not None:
             print(r)
             return

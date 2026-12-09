@@ -17,6 +17,7 @@ Singleton {
     readonly property string reply: data.reply || ""
     readonly property bool ok: data.ok !== false
     readonly property bool wake: !!data.wake
+    readonly property bool viaClaude: data.via === "claude"      // the sentence was sent to Claude to understand it
     // "done" stays on screen for a moment
     property bool recent: false
 
@@ -32,7 +33,11 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             try { root.data = JSON.parse(text()); } catch (e) { return; }
-            if (root.data.state === "done") { root.recent = true; hold.restart(); }
+            if (root.data.state === "done") {
+                hold.interval = Math.min(12000, 3200 + (root.data.reply || "").length * 45);
+                root.recent = true;
+                hold.restart();
+            }
             else if (root.data.state === "listening" || root.data.state === "thinking") { root.recent = false; hold.stop(); }
         }
         onLoadFailed: root.data = ({})

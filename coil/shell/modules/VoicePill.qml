@@ -22,12 +22,12 @@ PanelWindow {
     WlrLayershell.namespace: "coil-voice"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     implicitWidth: Math.max(260, row.implicitWidth + 40)
-    implicitHeight: 64
+    implicitHeight: Math.max(64, row.implicitHeight + 30)
 
     Rectangle {
         anchors.fill: parent
         anchors.margins: 4
-        radius: height / 2
+        radius: Math.min(height / 2, 28)
         color: Theme.base
         border.width: 1
         border.color: Voice.state === "done" ? (Voice.ok ? Qt.alpha(Theme.ok, 0.6) : Qt.alpha(Theme.danger, 0.6)) : Qt.alpha(Theme.accent, 0.6)
@@ -94,21 +94,27 @@ PanelWindow {
                 spacing: 1
                 Txt {
                     text: Voice.state === "listening" ? "Listening…"
-                        : Voice.state === "thinking" ? "Thinking…"
+                        : Voice.state === "thinking" ? (Voice.viaClaude ? "Asking Claude…" : "Thinking…")
                         : Voice.reply
                     font.pixelSize: 14
                     font.bold: true
                     color: Voice.state === "done" && !Voice.ok ? Theme.danger : Theme.text
-                    width: Math.min(implicitWidth, 560)
+                    width: Math.min(implicitWidth, 720)
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideRight
+                    maximumLineCount: 4
                 }
                 Txt {
                     visible: text !== ""
                     text: Voice.state === "listening" ? (Voice.wake ? "say a command" : "say a command · SUPER+Y again to stop")
                         : Voice.state === "confirm" ? "“" + Voice.heard + "”  ·  say “cancel” to stop"
-                        : Voice.state === "done" && Voice.heard ? "“" + Voice.heard + "”" : ""
+                        : Voice.state === "done" && Voice.heard ? "“" + Voice.heard + "”" + (Voice.viaClaude ? "  ·  understood by Claude" : "") : ""
                     font.pixelSize: 11
                     color: Theme.subtext
-                    width: Math.min(implicitWidth, 560)
+                    width: Math.min(implicitWidth, 720)
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideRight
+                    maximumLineCount: 2
                 }
             }
         }
