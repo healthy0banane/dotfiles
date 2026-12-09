@@ -4,7 +4,7 @@ import Quickshell
 import qs.services
 import qs.components
 
-// OpenRC service manager — the thing that makes Coil an OpenRC shell.
+// Service manager: OpenRC on Gentoo, systemd on Arch (both through bin/coil-svc).
 // User services are controlled directly; system services go through pkexec.
 Overlay {
     id: root
@@ -54,7 +54,7 @@ Overlay {
             Txt { text: "⚙"; font.family: Theme.symbols; font.pixelSize: 22; color: Theme.accent }
             Column {
                 Layout.fillWidth: true
-                Txt { text: "OpenRC"; font.pixelSize: 18; font.bold: true }
+                Txt { text: OpenRC.manager === "systemd" ? "systemd" : "OpenRC"; font.pixelSize: 18; font.bold: true }
                 Txt {
                     text: OpenRC.systemServices.filter(s => s.state === "started").length + " system up · "
                           + OpenRC.userStarted + " user up · "

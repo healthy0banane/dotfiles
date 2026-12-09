@@ -1,0 +1,28 @@
+# Coil — Quickshell desktop shell (systemd user service, for Arch / CachyOS).
+# Started by `coild start` from Hyprland, which hands over the session env.
+[Unit]
+Description=Coil desktop shell (Quickshell)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+# written by `coild env` / `coild start` from inside Hyprland
+EnvironmentFile=-%t/coil/session.env
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QS_ICON_THEME=breeze-dark
+# your own overrides, e.g. QS_ICON_THEME=Papirus-Dark or COIL_ARGS=--verbose
+EnvironmentFile=-%h/.config/coil/coil.env
+ExecStartPre=/bin/sh -c 'test -n "$WAYLAND_DISPLAY" || { echo "WAYLAND_DISPLAY unset - run coild start from inside Hyprland"; exit 1; }'
+ExecStartPre=-/bin/sh -c 'systemctl --user stop mako.service dunst.service swaync.service 2>/dev/null; pkill -x mako; pkill -x dunst; true'
+ExecStart=/usr/bin/quickshell -c coil $COIL_ARGS
+ExecReload=/usr/bin/touch %h/.config/quickshell/coil/shell.qml
+Restart=on-failure
+RestartSec=2
+StartLimitIntervalSec=60
+StartLimitBurst=5
+StandardOutput=append:%S/coil/coil.log
+StandardError=inherit
+
+[Install]
+WantedBy=graphical-session.target

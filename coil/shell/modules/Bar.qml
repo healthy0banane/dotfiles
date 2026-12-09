@@ -44,7 +44,7 @@ PanelWindow {
             padding: 6
             Chip {
                 glyph: OpenRC.crashedCount > 0 ? "⚠" : "⚙"
-                label: OpenRC.crashedCount > 0 ? OpenRC.crashedCount + " crashed" : "rc " + OpenRC.userStarted
+                label: OpenRC.crashedCount > 0 ? OpenRC.crashedCount + " crashed" : (OpenRC.manager === "systemd" ? "svc " : "rc ") + OpenRC.userStarted
                 tint: OpenRC.crashedCount > 0 ? Theme.danger : Theme.subtext
                 active: Panels.open === "services"
                 onClicked: Panels.toggle("services")

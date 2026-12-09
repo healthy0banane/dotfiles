@@ -3,7 +3,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Polls OpenRC (system + user instance) and exposes service state.
+// Polls the init system (OpenRC on Gentoo, systemd on Arch; via bin/coil-svc) and
+// exposes service state. The name stays OpenRC for the modules that use it.
 Singleton {
     id: root
 
@@ -27,22 +28,18 @@ Singleton {
         return out.sort((a, b) => a.name.localeCompare(b.name));
     }
 
-    function refresh() {
-        sysProc.running = true;
-        userProc.running = true;
-        crashProc.running = true;
-        rlProc.running = true;
-        availProc.running = true;
-    }
+    property string manager: ""       // openrc | systemd
+
+    function refresh() { if (!listProc.running) listProc.running = true; }
 
     // user services: no privileges needed
     function userAction(name, action) {
-        Quickshell.execDetached(["rc-service", "--user", name, action]);
+        Quickshell.execDetached([Distro.svcTool, action, name]);
         settle.restart();
     }
     // system services: polkit prompt via pkexec
     function systemAction(name, action) {
-        Quickshell.execDetached(["pkexec", "rc-service", name, action]);
+        Quickshell.execDetached([Distro.svcTool, "--system", action, name]);
         settle.restart();
     }
 
@@ -57,42 +54,22 @@ Singleton {
         }
     }
 
+    // bin/coil-svc list: the same JSON from OpenRC (rc-status) and systemd (systemctl)
     Process {
-        id: sysProc
-        command: ["rc-status", "-s"]
-        stdout: StdioCollector { onStreamFinished: root.systemServices = root.parseStatus(text) }
-    }
-    Process {
-        id: userProc
-        command: ["rc-status", "--user", "-s"]
-        stdout: StdioCollector { onStreamFinished: root.userServices = root.parseStatus(text) }
-    }
-    // `rc-status --crashed` run as a normal user reports false positives for
-    // daemons whose pidfile sits in a root-only dir (e.g. /run/chrony), because
-    // it can't read the pidfile. Drop any "crashed" service whose daemon is
-    // demonstrably still running.
-    Process {
-        id: crashProc
-        command: ["sh", "-c",
-            "for s in $(rc-status --crashed); do pgrep -x \"$s\" >/dev/null || echo \"$s\"; done"]
+        id: listProc
+        command: [Distro.svcTool, "list"]
         stdout: StdioCollector {
-            onStreamFinished: root.crashed = text.split("\n").map(s => s.trim()).filter(s => s.length)
-        }
-    }
-    Process {
-        id: rlProc
-        command: ["rc-status", "-f", "ini", "default"]
-        stdout: StdioCollector {
-            onStreamFinished: root.defaultRunlevel = text.split("\n")
-                .map(l => l.split("=")[0].trim())
-                .filter(s => s.length && !s.startsWith("["))
-        }
-    }
-    Process {
-        id: availProc
-        command: ["rc-service", "--user", "-l"]
-        stdout: StdioCollector {
-            onStreamFinished: root.userAvailable = text.split("\n").map(s => s.trim()).filter(s => s.length)
+            onStreamFinished: {
+                try {
+                    const d = JSON.parse(text);
+                    root.manager = d.manager;
+                    root.systemServices = d.system;
+                    root.userServices = d.user;
+                    root.crashed = d.crashed;
+                    root.defaultRunlevel = d.enabled;
+                    root.userAvailable = d.userAvailable;
+                } catch (e) {}
+            }
         }
     }
 

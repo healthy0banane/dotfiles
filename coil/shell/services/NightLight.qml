@@ -14,7 +14,7 @@ Singleton {
     property int  endHour: 7
 
     function setEnabled(on) {
-        Quickshell.execDetached(["rc-service", "--user", "coil-nightlight", on ? "start" : "stop"]);
+        Quickshell.execDetached([Distro.svcTool, on ? "start" : "stop", "coil-nightlight"]);
         enabled = on;
         poll.restart();
     }
@@ -28,7 +28,7 @@ Singleton {
 
     Process {
         id: status
-        command: ["rc-service", "--user", "coil-nightlight", "status"]
+        command: [Distro.svcTool, "status", "coil-nightlight"]
         onExited: (code) => root.enabled = (code === 0)
     }
     Timer { id: poll; interval: 1200; onTriggered: status.running = true }

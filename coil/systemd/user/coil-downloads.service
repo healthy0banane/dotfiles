@@ -1,0 +1,14 @@
+# Coil download sorter — `coil-downloads watch`. Pause sorting: coil-downloads set auto off
+[Unit]
+Description=Coil download sorter (~/Downloads)
+After=coil.service
+PartOf=coil.service
+
+[Service]
+EnvironmentFile=-%t/coil/session.env
+ExecStart=%h/.local/bin/coil-downloads watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=coil.service

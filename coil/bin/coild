@@ -1,15 +1,34 @@
 #!/bin/sh
-# coild — front-end for the Coil shell. OpenRC only: everything goes
-# through the OpenRC *user* instance (rc-service --user / rc-update --user).
+# coild — front-end for the Coil shell. Runs coil as a user service:
+# OpenRC user instance on Gentoo, systemd --user on Arch / CachyOS.
 set -eu
 
 SVC=coil
-RUNDIR="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR unset (elogind running?)}/coil"
+RUNDIR="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR unset (elogind / systemd-logind running?)}/coil"
 ENVFILE="$RUNDIR/session.env"
 
 die() { printf 'coild: %s\n' "$*" >&2; exit 1; }
 
-command -v openrc-run >/dev/null 2>&1 || die "OpenRC not found — Coil is OpenRC only."
+if [ -d /run/systemd/system ]; then MGR=systemd
+elif command -v openrc-run >/dev/null 2>&1; then MGR=openrc
+else die "neither systemd nor OpenRC found"; fi
+
+# start / stop / … the user service $2
+svc() {
+	if [ "$MGR" = systemd ]; then
+		case "$1" in
+			enable|disable) systemctl --user "$1" "$2.service" ;;
+			status) systemctl --user --no-pager status "$2.service" ;;
+			*) systemctl --user "$1" "$2.service" ;;
+		esac
+	else
+		case "$1" in
+			enable)  rc-update --user add "$2" default ;;
+			disable) rc-update --user del "$2" default ;;
+			*)       rc-service --user "$2" "$1" ;;
+		esac
+	fi
+}
 
 # Snapshot the compositor session env so supervised services can reach it.
 write_env() {
@@ -27,6 +46,14 @@ write_env() {
 	done
 	printf "QT_QPA_PLATFORM='wayland'\n" >> "$ENVFILE"
 	mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/coil"
+	# systemd user services also get the session env this way (portals, notify-send, …)
+	if [ "$MGR" = systemd ]; then
+		systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP \
+			XDG_SESSION_TYPE DISPLAY 2>/dev/null || true
+		command -v dbus-update-activation-environment >/dev/null && \
+			dbus-update-activation-environment --systemd WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE \
+			XDG_CURRENT_DESKTOP 2>/dev/null || true
+	fi
 }
 
 ipc() { quickshell -c coil ipc call "$@"; }
@@ -37,7 +64,7 @@ usage: coild <command>
 
   start | stop | restart     control the coil user service
   status                     service + crashed system services
-  enable | disable           add/remove coil from the user default runlevel
+  enable | disable           start coil at login (OpenRC default runlevel / systemd graphical-session)
   reload                     hot-reload the QML
   log                        follow the shell log
   env                        refresh the session env snapshot only
@@ -52,19 +79,22 @@ EOF
 
 cmd="${1:-help}"; [ $# -gt 0 ] && shift
 case "$cmd" in
-	start)    write_env; rc-service --user "$SVC" start ;;
-	stop)     rc-service --user coil-nightlight stop >/dev/null 2>&1 || true
-	          rc-service --user "$SVC" stop ;;
-	restart)  write_env; rc-service --user "$SVC" restart ;;
-	status)   rc-service --user "$SVC" status || true
-	          rc-service --user coil-nightlight status 2>/dev/null || true
-	          # skip false positives: pidfile unreadable as user but daemon alive
-	          c=$(for s in $(rc-status --crashed 2>/dev/null); do
-	                pgrep -x "$s" >/dev/null || echo "$s"; done)
+	start)    write_env; svc start "$SVC" ;;
+	stop)     svc stop coil-nightlight >/dev/null 2>&1 || true
+	          svc stop "$SVC" ;;
+	restart)  write_env; svc restart "$SVC" ;;
+	status)   svc status "$SVC" || true
+	          svc status coil-nightlight 2>/dev/null || true
+	          if [ "$MGR" = systemd ]; then
+	              c=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+	          else  # skip false positives: pidfile unreadable as user but daemon alive
+	              c=$(for s in $(rc-status --crashed 2>/dev/null); do
+	                    pgrep -x "$s" >/dev/null || echo "$s"; done)
+	          fi
 	          [ -n "$c" ] && printf '\ncrashed system services:\n%s\n' "$c" ;;
-	enable)   rc-update --user add "$SVC" default ;;
-	disable)  rc-update --user del "$SVC" default ;;
-	reload)   rc-service --user "$SVC" reload ;;
+	enable)   svc enable "$SVC" ;;
+	disable)  svc disable "$SVC" ;;
+	reload)   if [ "$MGR" = systemd ]; then touch "$HOME/.config/quickshell/coil/shell.qml"; else svc reload "$SVC"; fi ;;
 	log)      exec tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/coil/coil.log" ;;
 	env)      write_env; echo "wrote $ENVFILE" ;;
 	launcher|hub|services|power|walls|keys|settings|games|trading|downloads|manga|briefing|chat|usage|deals|radar) ipc panel toggle "$cmd" ;;

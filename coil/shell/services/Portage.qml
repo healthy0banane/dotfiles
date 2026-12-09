@@ -3,14 +3,15 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Gentoo / Portage state for Settings, from bin/coil-portage (JSON).
+// Package-manager state for Settings: bin/coil-portage (Gentoo) or bin/coil-pacman (Arch), JSON.
 // Reading needs no privileges. Anything that changes the system opens kitty
 // with `coil-portage run …`, which shows the exact command and lets sudo ask
 // for the password there; its output is logged so `job` can show progress.
 Singleton {
     id: root
 
-    readonly property string tool: Quickshell.shellDir + "/../bin/coil-portage"
+    // Portage on Gentoo, pacman on Arch / CachyOS (bin/coil-pacman speaks the same JSON)
+    readonly property string tool: Distro.pkgTool
 
     property var overview: ({})
     property var news: []

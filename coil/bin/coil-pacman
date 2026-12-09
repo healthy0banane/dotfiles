@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""coil-pacman — the Arch / CachyOS side of Coil Settings (same JSON as coil-portage).
+
+Read-only queries (run as you, print JSON for the shell):
+  coil-pacman overview            last sync, counts, news, .pacnew files
+  coil-pacman search TERM         packages whose name matches TERM (repos + AUR if paru/yay is there)
+  coil-pacman info REPO/NAME      description, versions
+  coil-pacman updates             what `pacman -Syu` (+ AUR) would update (checkupdates; cached)
+  coil-pacman job                 the current / last root job and its progress
+  coil-pacman news                Arch Linux news, newest first
+
+Actions (opened in kitty by the shell; sudo / your AUR helper asks for the password there):
+  coil-pacman run sync | world | depclean | news-read
+  coil-pacman run install REPO/NAME | remove REPO/NAME
+  coil-pacman run cfg-keep PATH.pacnew | cfg-new PATH.pacnew
+
+`sync` refreshes a private copy of the package lists (checkupdates), never a partial
+upgrade; `world` is a full `-Syu` (paru / yay when installed, so AUR packages update too).
+Every action prints the exact command first and is logged to
+~/.local/state/coil/portage-job.log, which `job` reads for live progress.
+"""
+import glob
+import html
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+SELF = os.path.realpath(__file__)
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "coil")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "coil")
+JOB = os.path.join(STATE, "portage-job.json")          # same files as coil-portage: Settings reads these
+LOG = os.path.join(STATE, "portage-job.log")
+UPDATES = os.path.join(STATE, "portage-updates.json")
+NEWS_DIR = os.path.join(CACHE, "archnews")
+NEWS_READ = os.path.join(STATE, "archnews-read.json")
+NEWS_URL = "https://archlinux.org/feeds/news/"
+CHECKUP_DB = os.environ.get("CHECKUPDATES_DB") or os.path.join(os.environ.get("TMPDIR") or "/tmp", f"checkup-db-{os.getuid()}")
+
+ATOM_RE = re.compile(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.@-]+$")
+CFG_RE = re.compile(r"^/etc/(?:[^/\0]+/)*[^/\0]+\.pacnew$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
+
+
+def out(obj):
+    json.dump(obj, sys.stdout)
+    sys.stdout.write("\n")
+
+
+def die(msg, code=2):
+    print("coil-pacman: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def sh(cmd, timeout=None):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read(path, default=""):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def aur_helper():
+    for h in ("paru", "yay"):
+        if shutil.which(h):
+            return h
+    return None
+
+
+def os_name():
+    m = re.search(r'^PRETTY_NAME=["\']?([^"\'\n]*)', read("/etc/os-release"), re.M)
+    return m.group(1) if m else "Arch Linux"
+
+
+# ── read-only ────────────────────────────────────────────────
+def last_sync():
+    dbs = glob.glob("/var/lib/pacman/sync/*.db") + glob.glob(os.path.join(CHECKUP_DB, "sync", "*.db"))
+    return int(max((os.path.getmtime(d) for d in dbs), default=0))
+
+
+def fetch_news():
+    """Arch news RSS → one text file per item in ~/.cache/coil/archnews (refreshed every 6 h)."""
+    stamp = os.path.join(NEWS_DIR, ".fetched")
+    try:
+        if time.time() - os.path.getmtime(stamp) < 6 * 3600:
+            return
+    except OSError:
+        pass
+    try:
+        req = urllib.request.Request(NEWS_URL, headers={"User-Agent": "coil-pacman (Quickshell desktop shell)"})
+        raw = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
+    except OSError:
+        return
+    os.makedirs(NEWS_DIR, exist_ok=True)
+    from email.utils import parsedate_to_datetime
+    for item in re.findall(r"<item>(.*?)</item>", raw, re.S):
+        get = lambda tag: html.unescape((re.search(rf"<{tag}>(.*?)</{tag}>", item, re.S) or [None, ""])[1]).strip()
+        title, link, date, desc = get("title"), get("link"), get("pubDate"), get("description")
+        try:
+            day = parsedate_to_datetime(date).strftime("%Y-%m-%d")
+        except (TypeError, ValueError):
+            day = "0000-00-00"
+        name = day + "-" + (link.rstrip("/").split("/")[-1] or re.sub(r"\W+", "-", title.lower()))
+        text = re.sub(r"<br\s*/?>|</p>|</li>", "\n", desc)
+        text = re.sub(r"<li>", "- ", text)
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+        text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+        with open(os.path.join(NEWS_DIR, name + ".txt"), "w") as f:
+            f.write(f"Title: {title}\nPosted: {day}\nLink: {link}\n\n{text}\n")
+    open(stamp, "w").close()
+
+
+def news_items():
+    fetch_news()
+    items = []
+    for path in glob.glob(os.path.join(NEWS_DIR, "*.txt")):
+        name = os.path.basename(path)[:-4]
+        title = re.search(r"^Title:\s*(.*)$", read(path), re.M)
+        items.append({"name": name, "title": title.group(1) if title else name, "date": name[:10], "path": path})
+    items.sort(key=lambda i: i["name"], reverse=True)
+    try:
+        seen = set(json.loads(read(NEWS_READ) or "null"))
+    except (TypeError, ValueError):
+        seen = None
+    if seen is None:
+        # first run: only the last two weeks count as unread
+        cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - 14 * 86400))
+        seen = {i["name"] for i in items if i["date"] < cutoff}
+        os.makedirs(STATE, exist_ok=True)
+        with open(NEWS_READ, "w") as f:
+            json.dump(sorted(seen), f)
+    for i in items:
+        i["unread"] = i["name"] not in seen
+    return items[:40]
+
+
+def cfg_files():
+    found = []
+    for root, dirs, files in os.walk("/etc", onerror=lambda e: None):
+        for f in files:
+            if f.endswith(".pacnew"):
+                new = os.path.join(root, f)
+                found.append({"path": new, "target": new[:-len(".pacnew")]})
+    return sorted(found, key=lambda c: c["path"])
+
+
+def cmd_overview():
+    news = news_items()
+    upd = None
+    try:
+        upd = json.loads(read(UPDATES)) if os.path.exists(UPDATES) else None
+    except ValueError:
+        pass
+    out({
+        "lastSync": last_sync(),
+        "installed": len(sh(["pacman", "-Qq"]).split()),
+        "world": len(sh(["pacman", "-Qqe"]).split()),        # explicitly installed = "picked by you"
+        "newsUnread": sum(1 for n in news if n["unread"]),
+        "newsTotal": len(news),
+        "cfg": cfg_files(),
+        "updates": upd,
+        "kernel": os.uname().release,
+        "profile": os_name(),
+        "manager": "pacman",
+        "aur": aur_helper() or "",
+    })
+
+
+def parse_search(text, repo_default=""):
+    """`pacman -Ss` / `paru -Ss` output → [{atom, desc, installed, version}]"""
+    res, cur = [], None
+    for line in ANSI_RE.sub("", text).splitlines():
+        if line and not line[0].isspace():
+            m = re.match(r"^(\S+?)/(\S+)\s+(\S+)(.*)$", line)
+            if m:
+                cur = {"atom": f"{m.group(1)}/{m.group(2)}", "version": m.group(3), "desc": "",
+                       "installed": "[installed" in m.group(4) or "[Installed" in m.group(4)}
+                res.append(cur)
+        elif cur is not None and not cur["desc"]:
+            cur["desc"] = line.strip()
+    return res
+
+
+def cmd_search(term):
+    term = term.strip()
+    if len(term) < 2:
+        return out([])
+    res = parse_search(sh(["pacman", "-Ss", "--", term], timeout=30))
+    h = aur_helper()
+    if h:
+        res += [r for r in parse_search(sh([h, "-Ssa", "--", term], timeout=30)) if r["atom"].startswith("aur/")][:40]
+    name = lambda a: a.split("/", 1)[1]
+    res.sort(key=lambda r: (name(r["atom"]) != term, not name(r["atom"]).startswith(term),
+                            not r["installed"], r["atom"].startswith("aur/"), r["atom"]))
+    out(res[:80])
+
+
+def fields(text):
+    d, key = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z][A-Za-z ]+?)\s*:\s(.*)$", line)
+        if m:
+            key = m.group(1).strip()
+            d[key] = m.group(2).strip()
+        elif key and line.startswith(" "):
+            d[key] += " " + line.strip()
+    return d
+
+
+def cmd_info(atom):
+    if not ATOM_RE.match(atom):
+        die("bad package: " + atom)
+    repo, name = atom.split("/", 1)
+    inst = fields(sh(["pacman", "-Qi", name]))
+    if repo == "aur":
+        h = aur_helper()
+        avail = fields(sh([h, "-Si", "--aur", name], timeout=30)) if h else {}
+    else:
+        avail = fields(sh(["pacman", "-Si", atom]))
+    if not inst and not avail:
+        return out({"atom": atom, "missing": True})
+    info = avail or inst
+    best = avail.get("Version", "")
+    out({
+        "atom": atom, "cpv": f"{name}-{inst.get('Version') or best}", "desc": info.get("Description", ""),
+        "homepage": info.get("URL", ""), "license": info.get("Licenses", ""),
+        "installed": [inst["Version"]] if inst.get("Version") else [], "best": best,
+        "versions": [best] if best else [], "testing": False, "flags": [], "mine": {},
+        "aur": repo == "aur", "size": info.get("Installed Size", ""),
+    })
+
+
+def cmd_updates():
+    items = []
+    # checkupdates syncs a private database copy: no root, no partial upgrade
+    raw = sh(["checkupdates"], timeout=600) if shutil.which("checkupdates") else sh(["pacman", "-Qu"], timeout=120)
+    for line in raw.splitlines():
+        m = re.match(r"^(\S+)\s+(\S+)\s+->\s+(\S+)", line)
+        if m:
+            items.append({"cpv": f"{m.group(1)}-{m.group(3)}", "flags": "U", "old": m.group(2), "binary": False, "kind": "upgrade"})
+    h = aur_helper()
+    if h:
+        for line in sh([h, "-Qua"], timeout=300).splitlines():
+            m = re.match(r"^(\S+)\s+(\S+)\s+->\s+(\S+)", ANSI_RE.sub("", line))
+            if m:
+                items.append({"cpv": f"{m.group(1)}-{m.group(3)} (AUR)", "flags": "U", "old": m.group(2), "binary": False, "kind": "upgrade"})
+    res = {"time": int(time.time()), "items": items, "blocked": False}
+    os.makedirs(STATE, exist_ok=True)
+    with open(UPDATES, "w") as f:
+        json.dump(res, f)
+    out(res)
+
+
+def cmd_job():
+    job = {}
+    try:
+        job = json.loads(read(JOB) or "{}")
+    except ValueError:
+        pass
+    if job.get("status") == "running" and job.get("pid"):
+        try:
+            os.kill(job["pid"], 0)
+        except ProcessLookupError:
+            job["status"] = "failed"
+        except PermissionError:
+            pass
+    log = ANSI_RE.sub("", read(LOG)[-60000:])
+    lines = [l.strip() for l in log.splitlines() if l.strip()]
+    cur = total = done = 0
+    pkg = ""
+    for l in lines:
+        # "( 3/12) upgrading firefox" — pacman's install step
+        m = re.search(r"\(\s*(\d+)/(\d+)\)\s+(?:installing|upgrading|reinstalling|downgrading|removing)\s+(\S+)", l)
+        if m:
+            cur, total, pkg = int(m.group(1)), int(m.group(2)), m.group(3)
+            done = cur - 1
+    if job.get("status") in ("ok",) and total:
+        done = total
+    tail = lines[-1] if lines else ""
+    job.update({"current": cur, "total": total, "done": done, "package": pkg, "last": tail[:160],
+                "waiting": job.get("status") == "running" and bool(re.search(r"\[Y/n\]|\[y/N\]|password|Proceed with", tail, re.I))})
+    out(job)
+
+
+# ── actions ─────────────────────────────────────────────────
+def pause():
+    try:
+        input("Press Enter to close.")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def confirm(question):
+    try:
+        return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def action_cmd(argv):
+    a = argv[0] if argv else ""
+    h = aur_helper()
+    if a == "sync":
+        return "Check for updates", ["checkupdates"] if shutil.which("checkupdates") else ["sudo", "pacman", "-Sy"]
+    if a == "world":
+        return "Update everything", [h, "-Syu"] if h else ["sudo", "pacman", "-Syu"]
+    if a == "depclean":
+        return "Remove unneeded packages", ["sh", "-c", "o=$(pacman -Qdtq); [ -n \"$o\" ] && sudo pacman -Rns $o || echo 'Nothing to remove.'"]
+    if a == "news-read":
+        return "Mark news read", [SELF, "_newsread"]
+    if a in ("install", "remove") and len(argv) == 2 and ATOM_RE.match(argv[1]):
+        repo, name = argv[1].split("/", 1)
+        if a == "install":
+            if repo == "aur":
+                if not h:
+                    die("installing from the AUR needs paru or yay")
+                return "Install " + name, [h, "-S", name]
+            return "Install " + name, ["sudo", "pacman", "-S", argv[1]]
+        return "Remove " + name, ["sudo", "pacman", "-Rns", name]
+    if a == "use":
+        die("Arch packages have no USE flags")
+    if a in ("cfg-keep", "cfg-new") and len(argv) == 2 and CFG_RE.match(argv[1]) and os.path.exists(argv[1]):
+        new, target = argv[1], argv[1][:-len(".pacnew")]
+        if a == "cfg-keep":
+            return "Keep " + target, ["sudo", "rm", "--", new]
+        return "Use new " + target, ["sudo", "mv", "--", new, target]
+    die("unknown or invalid action: " + " ".join(argv))
+
+
+def cmd_run(argv):
+    label, cmd = action_cmd(argv)
+    os.makedirs(STATE, exist_ok=True)
+    try:
+        job = json.loads(read(JOB) or "{}")
+        if job.get("status") == "running" and job.get("pid") and job["pid"] != os.getpid():
+            os.kill(job["pid"], 0)
+            print("Another job is still running: %s" % job.get("label"))
+            pause()
+            return
+    except (ValueError, ProcessLookupError, PermissionError):
+        pass
+    bold, dim, reset = "\033[1m", "\033[2m", "\033[0m"
+    print(bold + "coil · " + label + reset)
+    print(dim + "$ " + shlex.join(cmd) + reset + "\n")
+    if argv[0] in ("cfg-keep", "cfg-new"):
+        target = argv[1][:-len(".pacnew")]
+        subprocess.run(["diff", "-u", "--color=always", target, argv[1]])
+        verb = "throw away the new version and keep yours" if argv[0] == "cfg-keep" else "REPLACE yours with the new version"
+        if not confirm("\n%s for %s?" % (verb, target)):
+            print("Nothing changed.")
+            pause()
+            return
+    job = {"label": label, "action": argv, "cmd": cmd, "status": "running", "started": int(time.time()), "pid": os.getpid()}
+    with open(JOB, "w") as f:
+        json.dump(job, f)
+    rc = subprocess.run(["script", "-q", "-f", "-e", "-c", shlex.join(cmd), LOG]).returncode
+    job.update({"status": "ok" if rc == 0 or (argv[0] == "sync" and rc == 2) else "failed", "code": rc, "ended": int(time.time())})
+    with open(JOB, "w") as f:
+        json.dump(job, f)
+    if argv[0] in ("world", "sync", "depclean", "install", "remove"):
+        try:
+            os.remove(UPDATES)
+        except OSError:
+            pass
+    ok = job["status"] == "ok"
+    subprocess.run(["notify-send", "-a", "Coil Settings", label + (" — done" if ok else " — failed (%d)" % rc)])
+    print("\n" + bold + ("✓ done" if ok else "✗ failed (exit %d)" % rc) + reset)
+    pause()
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    c, rest = a[0], a[1:]
+    if c == "overview":
+        cmd_overview()
+    elif c == "news":
+        out(news_items())
+    elif c == "search" and len(rest) == 1:
+        cmd_search(rest[0])
+    elif c == "info" and len(rest) == 1:
+        cmd_info(rest[0])
+    elif c == "updates":
+        cmd_updates()
+    elif c == "job":
+        cmd_job()
+    elif c == "run":
+        cmd_run(rest)
+    elif c == "_newsread":
+        os.makedirs(STATE, exist_ok=True)
+        with open(NEWS_READ, "w") as f:
+            json.dump(sorted(i["name"] for i in news_items()), f)
+        print("All news marked read.")
+    else:
+        die("usage: see coil-pacman --help")
+
+
+if __name__ == "__main__":
+    main()

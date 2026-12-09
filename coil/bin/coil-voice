@@ -1123,7 +1123,7 @@ def do_command(text, cfg, source="voice", context=None):
 
 # ── smart mode: Claude plans what the sentence means ─────────────────────
 
-BRAIN_PROMPT = """You are the brain of "coil", a voice assistant on the user's Linux desktop (Gentoo, Hyprland).
+BRAIN_PROMPT = """You are the brain of "coil", a voice assistant on the user's Linux desktop ({distro}, Hyprland).
 Turn ONE spoken request (speech-to-text, may contain mistakes, English or German) into a short plan of actions.
 Reply with JSON only, no prose, no code fences:
 {"steps": [ {"do": "...", ...}, ... ], "say": "a short reply to show/speak (same language as the request)"}
@@ -1167,6 +1167,14 @@ Actions (use only these; at most 4 steps):
 Rules: prefer the simplest plan. If the request can't be done with these actions, use one "say" step explaining briefly.
 Never invent actions. Tasks for Claude Code keep the user's meaning and wording. "say" is short and friendly."""
 
+
+def distro_name():
+    try:
+        m = re.search(r'^PRETTY_NAME=["\']?([^"\'\n]*)', open("/etc/os-release").read(), re.M)
+        return m.group(1) if m else "Linux"
+    except OSError:
+        return "Linux"
+
 ALLOWED = {"app", "game", "song", "media", "nowplaying", "volume", "volstep", "mute", "workspace", "close", "lock",
            "nightlight", "dnd", "clearnotifs", "screenshot", "screenshot_claude", "claude", "panel", "wallpaper",
            "bot", "time", "date", "timer", "url", "say", "briefing", "reminder", "reminders", "wallfresh", "wallstudio", "layout", "layoutsave", "usage", "lyrics", "deals", "screentool", "freegames", "patchnotes", "radar", "note", "notes"}
@@ -1188,7 +1196,7 @@ def smart_plan(text, cfg, context=None):
     try:
         r = subprocess.run([exe, "-p", "--model", cfg.get("smart_model") or "haiku", "--tools", "", "--strict-mcp-config",
                             "--setting-sources", "", "--no-session-persistence", "--output-format", "json",
-                            "--system-prompt", BRAIN_PROMPT, prompt],
+                            "--system-prompt", BRAIN_PROMPT.replace("{distro}", distro_name()), prompt],
                            cwd=cwd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
         out = json.loads(r.stdout)
         if out.get("is_error"):
@@ -1649,7 +1657,7 @@ def setup():
     subprocess.run([VPY, "-c", "import sys; from faster_whisper import WhisperModel; "
                     f"WhisperModel({m!r}, device='cpu', compute_type='int8', download_root=sys.argv[1])",
                     os.path.join(DATA, "whisper")], check=True)
-    print("done — start it with: rc-service --user coil-voice start")
+    print("done — start it with: coil-svc start coil-voice   (and at every login: coil-svc enable coil-voice)")
 
 
 def main():
@@ -1666,7 +1674,7 @@ def main():
         setup()
     elif cmd in ("listen", "cancel"):
         if send(cmd) is None:
-            notify("Voice control is off", "Start it with: rc-service --user coil-voice start")
+            notify("Voice control is off", "Start it with: coil-svc start coil-voice")
             sys.exit(1)
     elif cmd == "wake":
         r = send("wake " + (a[1] if len(a) > 1 else "toggle"))

@@ -26,7 +26,7 @@ Overlay {
     readonly property var pages: [
         { id: "look",     glyph: "✦", label: "Look" },
         { id: "effects",  glyph: "◈", label: "Effects" },
-        { id: "gentoo",   glyph: "⬡", label: "Gentoo" },
+        { id: "gentoo",   glyph: "⬡", label: Distro.arch ? "System" : "Gentoo" },
         { id: "packages", glyph: "▤", label: "Packages" },
         { id: "config",   glyph: "⚠", label: "Config files" },
         { id: "news",     glyph: "✉", label: "News" }
@@ -439,7 +439,7 @@ Overlay {
             ColumnLayout {
                 spacing: 14
                 Heading {
-                    title: "Gentoo"
+                    title: Distro.arch ? Distro.name : "Gentoo"
                     sub: (Portage.overview.profile || "") + "  ·  kernel " + (Portage.overview.kernel || "")
                 }
 
@@ -479,7 +479,7 @@ Overlay {
                     Layout.fillWidth: true
                     spacing: 8
                     Btn { glyph: "⟳"; text: "Sync"; enabled: !Portage.jobRunning; onClicked: Portage.run(["sync"], "Sync") }
-                    Btn { glyph: "⬆"; text: "Update everything"; primary: true; enabled: !Portage.jobRunning; onClicked: Portage.run(["world"], "Update @world") }
+                    Btn { glyph: "⬆"; text: "Update everything"; primary: true; enabled: !Portage.jobRunning; onClicked: Portage.run(["world"], Distro.arch ? "Update everything" : "Update @world") }
                     Btn { glyph: "✂"; text: "Clean up"; enabled: !Portage.jobRunning; onClicked: Portage.run(["depclean"], "Clean up") }
                     Btn { glyph: "⌕"; text: Portage.checking ? "Checking…" : "Check for updates"; enabled: !Portage.checking; onClicked: Portage.checkUpdates() }
                     Item { Layout.fillWidth: true }
@@ -682,9 +682,10 @@ Overlay {
                                   onClicked: Portage.run(["remove", Portage.info.atom], "Remove") }
                         }
 
-                        Section { text: "USE flags  ·  click to switch (saved in package.use/zz-coil, then rebuilt)" }
+                        Section { visible: !Distro.arch; text: "USE flags  ·  click to switch (saved in package.use/zz-coil, then rebuilt)" }
                         ListView {
                             id: flagList
+                            visible: !Distro.arch
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
@@ -876,7 +877,7 @@ Overlay {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Heading { title: "News"; sub: "Messages from the Gentoo developers about changes that can affect you."; Layout.fillWidth: true }
+                    Heading { title: "News"; sub: Distro.arch ? "Arch Linux news: changes that may need you to do something when you update." : "Messages from the Gentoo developers about changes that can affect you."; Layout.fillWidth: true }
                     Btn { glyph: "✓"; text: "Mark all read"; visible: Portage.newsUnread > 0; enabled: !Portage.jobRunning
                           onClicked: Portage.run(["news-read"], "Mark news read") }
                 }

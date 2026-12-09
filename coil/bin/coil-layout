@@ -15,6 +15,7 @@ so applying a layout twice doesn't open everything twice.
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +27,7 @@ DEFAULTS = {
     "coding": {"workspace": 2, "windows": [
         {"class": "kitty", "cmd": ["kitty"], "floating": False},
         {"class": "kitty", "cmd": ["kitty", "-e", os.path.expanduser("~/.local/bin/claude")], "floating": False},
-        {"class": "firefox", "cmd": ["firefox-bin"], "floating": False},
+        {"class": "firefox", "cmd": [shutil.which("firefox") and "firefox" or "firefox-bin"], "floating": False},
     ]},
 }
 

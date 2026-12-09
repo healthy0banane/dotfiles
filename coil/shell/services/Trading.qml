@@ -34,7 +34,7 @@ Singleton {
         later.restart();
     }
     function service(action) {
-        Quickshell.execDetached(["rc-service", "--user", "trading-bot", action]);
+        Quickshell.execDetached([Distro.svcTool, action, "trading-bot"]);
         later.restart();
     }
     function money(v, sign) {

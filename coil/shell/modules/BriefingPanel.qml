@@ -236,7 +236,7 @@ Overlay {
                     }
                     Line {
                         visible: (pc.ov.newsUnread || 0) > 0 || Portage.cfgCount > 0
-                        text: [(pc.ov.newsUnread ? pc.ov.newsUnread + " Gentoo news" : ""),
+                        text: [(pc.ov.newsUnread ? pc.ov.newsUnread + (Distro.arch ? " Arch news" : " Gentoo news") : ""),
                                (Portage.cfgCount ? Portage.cfgCount + " config updates" : "")].filter(x => x).join(" · ")
                         color: Theme.warn; font.pixelSize: 12
                     }

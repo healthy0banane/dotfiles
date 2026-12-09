@@ -1,12 +1,12 @@
 # Coil
 
-A Quickshell desktop shell for **Hyprland on Gentoo + OpenRC**. It takes
-inspiration from ilyamiro's Serpantinum, but it is OpenRC-only and uses its
-own design and code.
+A Quickshell desktop shell for **Hyprland on Gentoo + OpenRC** — and on
+**Arch / CachyOS (or any Arch-based distro) + systemd**. It takes inspiration
+from ilyamiro's Serpantinum, but uses its own design and code.
 
 | | Serpantinum | Coil |
 |---|---|---|
-| init | multi-distro / systemd | **OpenRC only** (user services, `rc-service --user`) |
+| init | multi-distro / systemd | **OpenRC** user services on Gentoo, **systemd --user** units on Arch (`bin/coil-svc` talks to either) |
 | launch | `serpantinumd` | `coild` → `~/.config/rc/init.d/coil` under `supervise-daemon` (auto-respawn) |
 | blue light | serpantinum-gamma daemon | `coil-nightlight` OpenRC user service (hyprsunset), scheduled from the shell |
 | extra | audio DSP engine | **OpenRC service manager panel**: user + system services, crashed-service alerts in the bar, start/stop/restart (system via polkit) |
@@ -77,10 +77,21 @@ own design and code.
 - **Lock screen** (`SUPER+L`): blurred wallpaper, the spinning disc, the current lyric line, and media controls. It unlocks through PAM. `quickshell -c coil ipc call lock preview` shows it in a window. If the shell ever crashes while locked, switch to a TTY (`Ctrl+Alt+F2`), log in, run `WAYLAND_DISPLAY=wayland-1 hyprlock`, then switch back to the desktop's TTY
 
 ## Install
+Gentoo (OpenRC):
 ```sh
 sudo emerge -av gui-apps/quickshell gui-apps/hyprsunset   # ::guru
 ./install.sh
 ```
+Arch / CachyOS (systemd):
+```sh
+./install.sh        # finds what's missing and offers to install it (pacman, or paru / yay for the AUR)
+```
+What differs on Arch: services are systemd user units (`systemd/user/`, linked to
+`~/.config/systemd/user`; icon theme and night-light temperature in `~/.config/coil/*.env`),
+the services window shows systemd, and the system page in Settings uses `bin/coil-pacman`:
+pending updates (`checkupdates` + AUR via paru / yay), **Update everything** (`-Syu`), **Clean up**
+(orphans), package search incl. AUR, `.pacnew` files instead of `._cfg` files, and Arch Linux news.
+USE flags don't exist there, so that part is hidden. Everything else is the same.
 Then add `require("coil")` to `~/.config/hypr/hyprland.lua`, and remove
 mako, waybar and swaybg from your `hyprland.start` block.
 

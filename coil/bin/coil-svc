@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""coil-svc — start / stop services the same way on OpenRC (Gentoo) and systemd (Arch, CachyOS).
+
+usage:
+  coil-svc start|stop|restart|status|enable|disable|reload NAME     your user service NAME
+  coil-svc --system start|stop|restart NAME                          a system service (asks via polkit)
+  coil-svc list                                                      JSON for coil's services window
+  coil-svc manager                                                   prints openrc or systemd
+
+User services are coil's own (coil, coil-voice, coil-downloads, coil-nightlight, …):
+OpenRC user scripts in ~/.config/rc/init.d, systemd user units in ~/.config/systemd/user.
+JSON states are OpenRC's words on both: started, stopped, crashed, starting, stopping.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+SYSTEMD = os.path.isdir("/run/systemd/system")
+
+
+def run(cmd, **kw):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 20), **kw)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+
+def user(action, name):
+    if SYSTEMD:
+        if action == "status":
+            r = run(["systemctl", "--user", "is-active", name])
+            state = r.stdout.strip() or "unknown"
+            print(f" * status: {'started' if state == 'active' else 'crashed' if state == 'failed' else 'stopped'}")
+            return 0 if state == "active" else 3
+        if action in ("enable", "disable"):
+            return subprocess.call(["systemctl", "--user", action, name])
+        return subprocess.call(["systemctl", "--user", action, name])
+    if action in ("enable", "disable"):
+        return subprocess.call(["rc-update", "--user", "add" if action == "enable" else "del", name, "default"])
+    return subprocess.call(["rc-service", "--user", name, action])
+
+
+def system(action, name):
+    if action not in ("start", "stop", "restart"):
+        sys.exit("only start / stop / restart for system services")
+    if SYSTEMD:
+        return subprocess.call(["pkexec", "systemctl", action, name])
+    return subprocess.call(["pkexec", "rc-service", name, action])
+
+
+# ── list (for the services window) ───────────────────────────────────────
+
+STATE = {"active": "started", "failed": "crashed", "inactive": "stopped", "activating": "starting",
+         "deactivating": "stopping", "reloading": "started"}
+
+
+def systemd_units(scope):
+    base = ["systemctl"] + (["--user"] if scope == "user" else [])
+    r = run(base + ["list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
+    out = []
+    for line in r.stdout.splitlines():
+        p = line.split(None, 4)
+        if len(p) < 4 or not p[0].endswith(".service") or "@" in p[0]:
+            continue
+        if p[1] == "not-found":
+            continue
+        out.append({"name": p[0][:-8], "state": STATE.get(p[2], p[2])})
+    return out
+
+
+def systemd_list():
+    sysu = systemd_units("system")
+    users = systemd_units("user")
+    en = run(["systemctl", "list-unit-files", "--type=service", "--state=enabled", "--no-legend", "--plain", "--no-pager"])
+    enabled = [l.split()[0][:-8] for l in en.stdout.splitlines() if l.split() and l.split()[0].endswith(".service")]
+    files = run(["systemctl", "--user", "list-unit-files", "--type=service", "--no-legend", "--plain", "--no-pager"])
+    avail = sorted({l.split()[0][:-8] for l in files.stdout.splitlines()
+                    if l.split() and l.split()[0].endswith(".service") and "@" not in l.split()[0]})
+    return {"manager": "systemd", "system": sorted(sysu, key=lambda s: s["name"]), "user": sorted(users, key=lambda s: s["name"]),
+            "crashed": [s["name"] for s in sysu if s["state"] == "crashed"], "enabled": enabled, "userAvailable": avail}
+
+
+def openrc_status(args):
+    out, seen = [], set()
+    for line in run(["rc-status"] + args).stdout.splitlines():
+        m = re.match(r"^\s*(\S+)\s+\[\s*([a-z ]+?)\s*\]", line)
+        if m and m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append({"name": m.group(1), "state": m.group(2)})
+    return sorted(out, key=lambda s: s["name"])
+
+
+def openrc_list():
+    crashed = []
+    for s in run(["rc-status", "--crashed"]).stdout.split():
+        # a daemon whose pidfile we can't read looks crashed to a normal user; it isn't if it runs
+        if run(["pgrep", "-x", s]).returncode != 0:
+            crashed.append(s)
+    enabled = [l.split("=")[0].strip() for l in run(["rc-status", "-f", "ini", "default"]).stdout.splitlines()
+               if l.strip() and not l.startswith("[")]
+    avail = [s.strip() for s in run(["rc-service", "--user", "-l"]).stdout.splitlines() if s.strip()]
+    return {"manager": "openrc", "system": openrc_status(["-s"]), "user": openrc_status(["--user", "-s"]),
+            "crashed": crashed, "enabled": enabled, "userAvailable": avail}
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["list"]:
+        print(json.dumps(systemd_list() if SYSTEMD else openrc_list()))
+    elif a[:1] == ["manager"]:
+        print("systemd" if SYSTEMD else "openrc")
+    elif a[:1] == ["--system"] and len(a) == 3:
+        sys.exit(system(a[1], a[2]))
+    elif len(a) == 2 and a[0] in ("start", "stop", "restart", "status", "enable", "disable", "reload"):
+        if SYSTEMD and a[0] == "reload" and a[1] == "coil":
+            os.utime(os.path.expanduser("~/.config/quickshell/coil/shell.qml"))     # quickshell hot-reloads
+            sys.exit(0)
+        sys.exit(user(a[0], a[1]))
+    else:
+        print(__doc__.strip())
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

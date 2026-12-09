@@ -39,7 +39,7 @@ hl.bind(mod .. " + SHIFT + G", ipc("panel toggle deals"),                       
 hl.bind(mod .. " + K",         ipc("panel toggle usage"),                        d("Screen time (apps today / this week)"))
 hl.bind(mod .. " + X",         ipc("panel toggle chat"),                         d("Chat with coil (type commands, undo, reminders, routines)"))
 hl.bind(mod .. " + U",         ipc("briefing open"),                             d("Daily briefing (weather, school, bot, manga)"))
-hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, Gentoo)"))
+hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, system)"))
 local function wd(text) return { description = "Wallpaper: " .. text } end
 hl.bind(mod .. " + W",         ipc("panel toggle walls"), wd("Open wallpaper switcher"))
 hl.bind(mod .. " + SHIFT + W", ipc("wallpaper random"),   wd("Random wallpaper"))

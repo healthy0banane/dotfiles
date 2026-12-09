@@ -55,7 +55,7 @@ Singleton {
             p.push(newManga.length === 1 ? `There's a new chapter of ${newManga[0].title}.` : `${newManga.length} manga have new chapters.`);
         const ov = Portage.overview || {};
         if (OpenRC.crashedCount) p.push(`${OpenRC.crashedCount} system ${OpenRC.crashedCount === 1 ? "service has" : "services have"} crashed.`);
-        if (ov.newsUnread) p.push(`There ${ov.newsUnread === 1 ? "is one Gentoo news item" : "are " + ov.newsUnread + " Gentoo news items"} to read.`);
+        if (ov.newsUnread) p.push(`There ${ov.newsUnread === 1 ? "is one " + (Distro.arch ? "Arch" : "Gentoo") + " news item" : "are " + ov.newsUnread + " " + (Distro.arch ? "Arch" : "Gentoo") + " news items"} to read.`);
         const today = Assistant.reminders.filter(r => new Date(r.due * 1000).toDateString() === new Date().toDateString());
         if (today.length) p.push("Reminders today: " + today.map(r => Qt.formatTime(new Date(r.due * 1000), "H:mm") + ", " + r.text).join("; ") + ".");
         if (Listening.streak > 1) p.push(`You're on a ${Listening.streak} day music streak.`);

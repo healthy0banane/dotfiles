@@ -1,0 +1,15 @@
+# Coil voice control — `coil-voice daemon`. Needs `coil-voice setup` once.
+[Unit]
+Description=Coil voice control (offline: Vosk wake word + Whisper)
+After=coil.service pipewire-pulse.service
+PartOf=coil.service
+
+[Service]
+EnvironmentFile=-%t/coil/session.env
+ExecCondition=/usr/bin/test -x %h/.local/share/coil/voice/venv/bin/python
+ExecStart=%h/.local/bin/coil-voice daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=coil.service

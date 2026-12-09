@@ -27,7 +27,7 @@ Singleton {
     function undo(path) { run(["undo", path]); }
     function trash(paths) { if (paths.length) run(["trash"].concat(paths)); }
     function startService() {
-        Quickshell.execDetached(["sh", "-c", "rc-update --user add coil-downloads default; rc-service --user coil-downloads start"]);
+        Quickshell.execDetached(["sh", "-c", '"$1" enable coil-downloads; "$1" start coil-downloads', "sh", Distro.svcTool]);
         later.restart();
     }
 
@@ -49,7 +49,7 @@ Singleton {
               stdout: StdioCollector { onStreamFinished: { try { root.recent = JSON.parse(text); } catch (e) {} } } }
     Process { id: oldP; command: [root.tool, "old"]
               stdout: StdioCollector { onStreamFinished: { try { root.old = JSON.parse(text); } catch (e) {} } } }
-    Process { id: rc; command: ["rc-service", "--user", "coil-downloads", "status"]
+    Process { id: rc; command: [Distro.svcTool, "status", "coil-downloads"]
               onExited: (code) => root.service = code === 0 }
 
     Timer { id: later; interval: 900; onTriggered: root.refresh() }

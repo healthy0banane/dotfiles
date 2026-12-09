@@ -1,0 +1,13 @@
+# Coil night light — hyprsunset. Temperature: COIL_NIGHT_TEMP in ~/.config/coil/nightlight.env
+[Unit]
+Description=Coil night light (hyprsunset)
+After=coil.service
+PartOf=coil.service
+
+[Service]
+EnvironmentFile=-%t/coil/session.env
+Environment=COIL_NIGHT_TEMP=4200
+EnvironmentFile=-%h/.config/coil/nightlight.env
+ExecStart=/usr/bin/hyprsunset -t ${COIL_NIGHT_TEMP}
+Restart=on-failure
+RestartSec=2
