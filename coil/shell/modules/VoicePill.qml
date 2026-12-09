@@ -93,7 +93,7 @@ PanelWindow {
             Column {
                 spacing: 1
                 Txt {
-                    text: Voice.state === "listening" ? "Listening…"
+                    text: Voice.state === "listening" ? (Voice.followup ? "Anything else?" : "Listening…")
                         : Voice.state === "thinking" ? (Voice.viaClaude ? "Asking Claude…" : "Thinking…")
                         : Voice.reply
                     font.pixelSize: 14
@@ -106,7 +106,7 @@ PanelWindow {
                 }
                 Txt {
                     visible: text !== ""
-                    text: Voice.state === "listening" ? (Voice.wake ? "say a command" : "say a command · SUPER+Y again to stop")
+                    text: Voice.state === "listening" ? Voice.followup ? "ask a follow-up, or stay quiet" : (Voice.wake ? "say a command" : "say a command · SUPER+Y again to stop")
                         : Voice.state === "confirm" ? "“" + Voice.heard + "”  ·  say “cancel” to stop"
                         : Voice.state === "done" && Voice.heard ? "“" + Voice.heard + "”" + (Voice.viaClaude ? "  ·  understood by Claude" : "") : ""
                     font.pixelSize: 11

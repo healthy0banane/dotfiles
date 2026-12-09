@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""coil-layout — save and restore window layouts (Hyprland).
+
+usage:
+  coil-layout save NAME        remember the windows of the current workspace (apps, order, floating size + place)
+  coil-layout apply NAME       bring them back: start missing apps, move them to that workspace, arrange them
+  coil-layout list             JSON list of saved layouts
+  coil-layout delete NAME
+
+A layout is stored per workspace in ~/.local/state/coil/layouts.json. Tiled windows are
+moved in their old left-to-right order so the tiling ends up the same; floating windows
+get their exact size and place back. Windows that are already open are reused (by app),
+so applying a layout twice doesn't open everything twice.
+"""
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "coil")
+FILE = os.path.join(STATE, "layouts.json")
+
+DEFAULTS = {
+    "coding": {"workspace": 2, "windows": [
+        {"class": "kitty", "cmd": ["kitty"], "floating": False},
+        {"class": "kitty", "cmd": ["kitty", "-e", os.path.expanduser("~/.local/bin/claude")], "floating": False},
+        {"class": "firefox", "cmd": ["firefox-bin"], "floating": False},
+    ]},
+}
+
+
+def hypr(*args):
+    r = subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=5)
+    return r.stdout
+
+
+def lua(expr):
+    hypr("dispatch", expr)
+
+
+def q(s):
+    return json.dumps(str(s))          # a Lua string literal (JSON escaping is valid Lua here)
+
+
+def on(c, ws):
+    """is client c on workspace ws (an id, or a name like "special:x")?"""
+    w = c.get("workspace") or {}
+    return w.get("name") == ws if isinstance(ws, str) else w.get("id") == ws
+
+
+def clients():
+    return json.loads(hypr("clients", "-j") or "[]")
+
+
+def load():
+    try:
+        with open(FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        save(DEFAULTS)
+        return dict(DEFAULTS)
+
+
+def save(d):
+    os.makedirs(STATE, exist_ok=True)
+    with open(FILE + ".tmp", "w") as f:
+        json.dump(d, f, indent=1)
+    os.replace(FILE + ".tmp", FILE)
+
+
+def cmdline(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            parts = [p.decode(errors="replace") for p in f.read().split(b"\0") if p]
+    except OSError:
+        return []
+    # Chromium / Electron helpers report long flag lists; the first part + app flags is enough
+    return parts
+
+
+def cmd_save(name):
+    ws = json.loads(hypr("activeworkspace", "-j"))
+    mon = next((m for m in json.loads(hypr("monitors", "-j")) if m["name"] == ws["monitor"]), None)
+    wins = [c for c in clients() if on(c, ws["id"]) and c["mapped"]]
+    if not wins:
+        print(f"workspace {ws['id']} has no windows to save")
+        sys.exit(1)
+    wins.sort(key=lambda c: (c["floating"], c["at"][0], c["at"][1]))
+    out = []
+    for c in wins:
+        w = {"class": c["class"], "title": c["title"][:60], "cmd": cmdline(c["pid"]), "floating": c["floating"]}
+        if c["floating"] and mon:
+            w["at"] = [c["at"][0] - mon["x"], c["at"][1] - mon["y"]]      # relative to the monitor
+            w["size"] = c["size"]
+        out.append(w)
+    d = load()
+    d[name] = {"workspace": ws["id"], "monitor": ws["monitor"], "windows": out, "saved": time.time()}
+    save(d)
+    print(f"Saved “{name}”: {len(out)} window{'s' if len(out) != 1 else ''} on workspace {ws['id']}")
+
+
+def cmd_apply(name):
+    d = load()
+    lay = d.get(name)
+    if not lay:
+        print(f"no layout called “{name}”")
+        sys.exit(1)
+    ws = lay["workspace"]
+    wsl = ws if isinstance(ws, int) else q(ws)      # Lua: 3 or "special:x"
+    mons = {m["name"]: m for m in json.loads(hypr("monitors", "-j"))}
+    mon = mons.get(lay.get("monitor")) or next(iter(mons.values()))
+    used, started = set(), 0
+    for w in lay["windows"]:
+        # reuse an open window of that app (prefer one already on the target workspace)
+        cands = [c for c in clients() if c["class"] == w["class"] and c["address"] not in used]
+        cands.sort(key=lambda c: not on(c, ws))
+        win = cands[0] if cands else None
+        if not win and w.get("cmd"):
+            before = {c["address"] for c in clients()}
+            lua(f"hl.dsp.exec_cmd({q(shlex.join(w['cmd']))}, {{ workspace = {q((str(ws) if isinstance(ws, int) else ws) + ' silent')} }})")
+            started += 1
+            for _ in range(60):                      # wait up to 15 s for it to show up
+                time.sleep(0.25)
+                new = [c for c in clients() if c["address"] not in before and c["class"] == w["class"]]
+                if new:
+                    win = new[0]
+                    break
+        if not win:
+            continue
+        used.add(win["address"])
+        sel = q("address:" + win["address"])
+        if not on(win, ws):
+            lua(f"hl.dsp.window.move({{ workspace = {wsl}, window = {sel}, follow = false }})")
+        if w.get("floating"):
+            lua(f"hl.dsp.window.float({{ action = \"enable\", window = {sel} }})")
+            if w.get("size"):
+                lua(f"hl.dsp.window.resize({{ x = {w['size'][0]}, y = {w['size'][1]}, window = {sel} }})")
+            if w.get("at"):
+                lua(f"hl.dsp.window.move({{ x = {w['at'][0] + mon['x']}, y = {w['at'][1] + mon['y']}, window = {sel} }})")
+        elif win["floating"]:
+            lua(f"hl.dsp.window.float({{ action = \"disable\", window = {sel} }})")
+        time.sleep(0.15)
+    if isinstance(ws, int):
+        lua(f"hl.dsp.focus({{ workspace = {ws} }})")
+    n = len(used)
+    print(f"“{name}” layout" + (f", started {started} app{'s' if started != 1 else ''}" if started else "") if n else f"couldn't open the windows of “{name}”")
+    sys.exit(0 if n else 1)
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["save"] and len(a) > 1:
+        cmd_save(" ".join(a[1:]).strip().lower())
+    elif a[:1] == ["apply"] and len(a) > 1:
+        cmd_apply(" ".join(a[1:]).strip().lower())
+    elif a[:1] == ["list"]:
+        d = load()
+        print(json.dumps([{"name": k, "workspace": v["workspace"], "apps": [w["class"] for w in v["windows"]]} for k, v in d.items()]))
+    elif a[:1] == ["delete"] and len(a) > 1:
+        d = load()
+        d.pop(" ".join(a[1:]).strip().lower(), None)
+        save(d)
+    else:
+        print(__doc__.strip())
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

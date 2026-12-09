@@ -8,6 +8,7 @@ import qs.components
 // Wallpaper switcher: fullscreen cover-flow carousel over a blurred preview.
 //   ← / →  or scroll   browse        Enter / click   apply
 //   R                  random        T               cycle transition
+//   N                  new ones from Wallhaven (search, click to download + apply)
 //   Esc                close
 Overlay {
     id: root
@@ -21,14 +22,25 @@ Overlay {
 
     readonly property string selected: Walls.files[view.currentIndex] || ""
 
+    readonly property bool studio: Walls.studio
+    trapEscape: studio
+    onEscapePressed: closeStudio()
     onShownChanged: if (shown) {
-        Walls.rescan();
+        if (!Walls.studio) Walls.rescan();
         const i = Walls.files.indexOf(Walls.current);
         view.currentIndex = Math.max(0, i);
         view.forceActiveFocus();
     }
 
     function apply() { if (selected) Walls.set(selected); }
+    function openStudio() {
+        Walls.studio = true;
+        Qt.callLater(() => { whInput.forceActiveFocus(); whInput.selectAll(); });
+        if (!Walls.hits.length) Walls.search("*");      // start with the year's top list
+    }
+    function closeStudio() { Walls.studio = false; view.forceActiveFocus(); }
+    onStudioChanged: if (studio && shown) openStudio()
+    Connections { target: Panels; function onOpenChanged() { if (Panels.open !== "walls") Walls.studio = false; } }
 
     // the list re-sorts by colour as new wallpapers get analysed: stay on the same one
     property string keep: ""
@@ -147,7 +159,8 @@ Overlay {
         Keys.onReturnPressed: root.apply()
         Keys.onEnterPressed: root.apply()
         Keys.onPressed: (e) => {
-            if (e.key === Qt.Key_R) { Walls.random(); view.currentIndex = Walls.files.indexOf(Walls.current); }
+            if (e.key === Qt.Key_N) { root.openStudio(); e.accepted = true; }
+            else if (e.key === Qt.Key_R) { Walls.random(); view.currentIndex = Walls.files.indexOf(Walls.current); }
             else if (e.key === Qt.Key_T) {
                 const t = Walls.transitions;
                 Walls.transition = t[(t.indexOf(Walls.transition) + 1) % t.length];
@@ -314,7 +327,17 @@ Overlay {
                         onClicked: Walls.rotateMinutes = modelData
                     }
                 }
+                Chip {
+                    label: (Walls.byTime ? "● " : "○ ") + "match time & weather"
+                    active: Walls.byTime
+                    tint: active ? Theme.accent2 : Theme.subtext
+                    onClicked: Walls.byTime = !Walls.byTime
+                }
                 Rectangle { width: 1; height: 26; color: Theme.border; anchors.verticalCenter: parent.verticalCenter }
+                Chip {
+                    glyph: "+"; label: "new from Wallhaven"; tint: Theme.accent
+                    onClicked: root.openStudio()
+                }
                 Chip {
                     glyph: "⚄"; label: "random"; tint: Theme.accent2
                     onClicked: { Walls.random(); view.currentIndex = Walls.files.indexOf(Walls.current); }
@@ -324,7 +347,7 @@ Overlay {
 
         Txt {
             Layout.alignment: Qt.AlignHCenter
-            text: "← → browse   ·   Enter apply   ·   R random   ·   T transition   ·   Esc close"
+            text: "← → browse   ·   Enter apply   ·   R random   ·   T transition   ·   N new   ·   Esc close"
             color: Theme.muted
             font.pixelSize: 12
         }
@@ -349,6 +372,134 @@ Overlay {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: parent.modelData < 0 ? view.decrementCurrentIndex() : view.incrementCurrentIndex()
+            }
+        }
+    }
+
+    // ── studio: new wallpapers from Wallhaven ──────────────
+    Rectangle {
+        id: studioBox
+        visible: root.studio
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.55)
+        MouseArea { anchors.fill: parent; onClicked: root.closeStudio() }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width * 0.78, 1700)
+            height: parent.height * 0.8
+            radius: Theme.radius + 6
+            color: Qt.alpha(Theme.base, 0.96)
+            border.color: Theme.border
+            MouseArea { anchors.fill: parent }          // clicks inside don't close it
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 22
+                spacing: 14
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Txt { text: "new wallpapers"; font.pixelSize: 22; font.bold: true }
+                    Txt { text: "wallhaven.cc · safe for work · at least your screen size"; color: Theme.muted; font.pixelSize: 12; Layout.alignment: Qt.AlignBottom; bottomPadding: 3 }
+                    Item { Layout.fillWidth: true }
+                    Txt { text: "Esc back"; color: Theme.muted; font.pixelSize: 12 }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 42
+                        radius: 21
+                        color: Theme.surface
+                        border.color: whInput.activeFocus ? Theme.accent : Theme.border
+                        TextInput {
+                            id: whInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 18; anchors.rightMargin: 18
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Theme.text; selectionColor: Theme.accent
+                            font.family: Theme.font; font.pixelSize: 15
+                            clip: true
+                            text: Walls.query === "*" ? "" : Walls.query
+                            Keys.onReturnPressed: Walls.search(text || "*")
+                            Keys.onEnterPressed: Walls.search(text || "*")
+                            Txt { visible: !whInput.text; anchors.verticalCenter: parent.verticalCenter
+                                  text: "cyberpunk city, mountains at night, studio ghibli… (enter)"; color: Theme.muted; font.pixelSize: 14 }
+                        }
+                    }
+                    Repeater {
+                        model: ["cyberpunk", "anime", "mountains", "space", "rainy city", "minimal"]
+                        Chip { required property string modelData; label: modelData; onClicked: { whInput.text = modelData; Walls.search(modelData); } }
+                    }
+                }
+                GridView {
+                    id: grid
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: Walls.hits
+                    readonly property int cols: Math.max(2, Math.floor(width / 330))
+                    cellWidth: width / cols
+                    cellHeight: cellWidth * 9 / 16 + 30
+                    boundsBehavior: Flickable.StopAtBounds
+                    onAtYEndChanged: if (atYEnd && Walls.hits.length && !Walls.searching && Walls.page < Walls.lastPage) Walls.search(Walls.query, true)
+                    delegate: Item {
+                        id: hit
+                        required property var modelData
+                        width: grid.cellWidth
+                        height: grid.cellHeight
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            anchors.bottomMargin: 24
+                            radius: Theme.radius
+                            color: modelData.colors && modelData.colors.length ? modelData.colors[0] : Theme.surface
+                            border.width: hma.containsMouse ? 2 : 0
+                            border.color: Theme.accent
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: parent.border.width
+                                source: hit.modelData.thumb
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                sourceSize.width: 400
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Qt.rgba(0, 0, 0, 0.55)
+                                visible: Walls.fetching === hit.modelData.id
+                                Txt { anchors.centerIn: parent; text: "downloading…"; font.pixelSize: 13 }
+                            }
+                            Rectangle {
+                                visible: hit.modelData.have
+                                anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 8
+                                width: hv.implicitWidth + 14; height: 22; radius: 11
+                                color: Qt.alpha(Theme.ok, 0.85)
+                                Txt { id: hv; anchors.centerIn: parent; text: "✓ yours"; color: Theme.base; font.pixelSize: 11; font.bold: true }
+                            }
+                            MouseArea {
+                                id: hma
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Walls.download(hit.modelData)
+                            }
+                        }
+                        Txt {
+                            anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.leftMargin: 8
+                            text: hit.modelData.res + "   ♥ " + hit.modelData.favorites
+                            color: Theme.muted; font.pixelSize: 11
+                        }
+                    }
+                    Txt {
+                        anchors.centerIn: parent
+                        visible: !Walls.hits.length
+                        text: Walls.searching ? "searching…" : Walls.searchError
+                        color: Theme.muted
+                    }
+                }
+                Txt { text: "click one to download it and set it  ·  it's added to your wallpapers (" + Walls.dir.replace(Quickshell.env("HOME"), "~") + ")"; color: Theme.muted; font.pixelSize: 11 }
             }
         }
     }

@@ -29,6 +29,9 @@ hl.bind(mod .. " + D",         ipc("panel toggle downloads"),                   
 hl.bind(mod .. " + B",         ipc("panel toggle manga"),                        d("Manga (library, MangaDex, reader)"))
 hl.bind(mod .. " + Y",         hl.dsp.exec_cmd(home .. "/.local/bin/coil-voice listen"), d("Voice command (say it, then wait)"))
 hl.bind(mod .. " + SHIFT + Y", hl.dsp.exec_cmd(home .. "/.local/bin/coil-voice wake toggle"), d("Voice: \"hey coil\" wake word on/off"))
+hl.bind(mod .. " + SHIFT + G", ipc("panel toggle deals"),                        d("Steam deals worth buying"))
+hl.bind(mod .. " + K",         ipc("panel toggle usage"),                        d("Screen time (apps today / this week)"))
+hl.bind(mod .. " + X",         ipc("panel toggle chat"),                         d("Chat with coil (type commands, undo, reminders, routines)"))
 hl.bind(mod .. " + U",         ipc("briefing open"),                             d("Daily briefing (weather, school, bot, manga)"))
 hl.bind(mod .. " + I",         ipc("panel toggle settings"),                     d("Settings (look, effects, Gentoo)"))
 local function wd(text) return { description = "Wallpaper: " .. text } end

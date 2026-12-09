@@ -18,6 +18,7 @@ Singleton {
     readonly property bool ok: data.ok !== false
     readonly property bool wake: !!data.wake
     readonly property bool viaClaude: data.via === "claude"      // the sentence was sent to Claude to understand it
+    readonly property bool followup: !!data.followup             // listening for a follow-up after an answer
     // "done" stays on screen for a moment
     property bool recent: false
 

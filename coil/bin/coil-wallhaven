@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""coil-wallhaven — new wallpapers from wallhaven.cc (SFW only, no account).
+
+usage:
+  coil-wallhaven search QUERY [PAGE] [SORT]   JSON list of results (SORT: relevance|toplist|random)
+  coil-wallhaven get ID [NAME]                download one into the wallpaper folder → prints the path
+  coil-wallhaven pick QUERY                   a good one for QUERY you don't have yet → downloads, prints the path
+
+Wallpapers land in $COIL_WALLPAPERS (default ~/Pictures/Wallpapers) as <name>-<id>.<ext>,
+the name being the search words, so "rainy city" ones can be found again by the
+weather rotation. Only results at least as big as the largest screen are asked for.
+"""
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+
+API = "https://wallhaven.cc/api/v1"
+UA = "coil-wallhaven (Quickshell desktop shell)"
+DIR = os.environ.get("COIL_WALLPAPERS") or os.path.expanduser("~/Pictures/Wallpapers")
+
+
+def screen_size():
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=3).stdout)
+        m = max(mons, key=lambda m: m["width"] * m["height"])
+        return m["width"], m["height"]
+    except Exception:
+        return 1920, 1080
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read()
+
+
+def have():
+    try:
+        return {re.sub(r"\.[^.]+$", "", f).rsplit("-", 1)[-1] for f in os.listdir(DIR)}
+    except OSError:
+        return set()
+
+
+def slug(s):
+    s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
+    return s[:40] or "wallhaven"
+
+
+def search(query, page=1, sort="relevance"):
+    w, h = screen_size()
+    params = {"q": query, "categories": "110", "purity": "100", "atleast": f"{w}x{h}",
+              "ratios": "16x9,16x10,21x9", "sorting": sort, "page": page}
+    if sort == "toplist":
+        params["topRange"] = "1y"
+    d = json.loads(fetch(API + "/search?" + urllib.parse.urlencode(params)))
+    mine = have()
+    return {"total": d["meta"]["total"], "page": d["meta"]["current_page"], "last": d["meta"]["last_page"],
+            "results": [{"id": x["id"], "thumb": x["thumbs"]["large"], "full": x["path"], "res": x["resolution"],
+                         "favorites": x["favorites"], "views": x["views"], "colors": x["colors"],
+                         "have": x["id"] in mine} for x in d["data"]]}
+
+
+def get(wid, name="wallhaven"):
+    x = json.loads(fetch(f"{API}/w/{urllib.parse.quote(wid)}"))["data"]
+    if x.get("purity") != "sfw":
+        raise SystemExit("not a SFW wallpaper")
+    ext = os.path.splitext(x["path"])[1] or ".jpg"
+    os.makedirs(DIR, exist_ok=True)
+    dest = os.path.join(DIR, f"{slug(name)}-{wid}{ext}")
+    if not os.path.exists(dest):
+        data = fetch(x["path"])
+        with open(dest + ".part", "wb") as f:
+            f.write(data)
+        os.replace(dest + ".part", dest)
+    return dest
+
+
+def pick(query):
+    mine = have()
+    pool = []
+    for sort in ("relevance", "toplist"):
+        try:
+            pool = [r for r in search(query, 1, sort)["results"] if not r["have"]]
+        except Exception:
+            pool = []
+        if pool:
+            break
+    if not pool:
+        raise SystemExit(f"nothing new found for “{query}”")
+    best = sorted(pool, key=lambda r: -r["favorites"])[:8]
+    return get(random.choice(best)["id"], query)
+
+
+def main():
+    a = sys.argv[1:]
+    try:
+        if a and a[0] == "search" and len(a) > 1:
+            print(json.dumps(search(a[1], int(a[2]) if len(a) > 2 else 1, a[3] if len(a) > 3 else "relevance")))
+        elif a and a[0] == "get" and len(a) > 1:
+            print(get(a[1], a[2] if len(a) > 2 else "wallhaven"))
+        elif a and a[0] == "pick" and len(a) > 1:
+            print(pick(" ".join(a[1:])))
+        else:
+            print(__doc__.strip())
+            sys.exit(2)
+    except (OSError, ValueError) as e:
+        print(json.dumps({"error": str(e)}) if a and a[0] == "search" else f"error: {e}", file=sys.stdout if a and a[0] == "search" else sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -62,9 +62,12 @@ PanelWindow {
         MouseArea { anchors.fill: parent; z: -1 }
     }
 
+    // set trapEscape to handle Escape yourself (e.g. to step back inside the panel)
+    property bool trapEscape: false
+    signal escapePressed()
     Shortcut {
         sequence: "Escape"
         enabled: root.shown
-        onActivated: Panels.close()
+        onActivated: root.trapEscape ? root.escapePressed() : Panels.close()
     }
 }

@@ -36,6 +36,9 @@ ShellRoot {
     MangaReader {}
     VoicePill {}
     BriefingPanel {}
+    ChatPanel {}
+    UsagePanel {}
+    DealsPanel {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -68,6 +71,9 @@ ShellRoot {
         Trading.available;     // trading bot dashboard + bar badge
         Manga.lang;            // manga library + new-chapter checks
         Voice.state;           // voice control status
+        Deals.deals;           // Steam sales worth buying
+        AppUsage.current;      // screen time (counts the focused app)
+        Assistant.reminders;   // chat window, reminders, routines
         Briefing.auto;         // daily briefing (pops up once each morning)
     }
 }

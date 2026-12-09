@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""coil-deals — Steam sales that are actually worth it.
+
+usage:
+  coil-deals [--fresh]      JSON: {"time", "deals": [...]}  (cached for 6 hours)
+
+A deal counts when the game is well liked on Steam and the discount is real:
+  - at least 85 % positive from 1,500+ reviews (or 80 % from 20,000+), and
+  - at least 50 % off, or 33 % off when that's the lowest price it has ever had.
+Ratings, review counts and the all-time low come from CheapShark (cheapshark.com,
+no account); prices are Steam's own for your country (euros), so a game whose sale
+doesn't apply here is dropped. Games you own (coil-games) are marked, and sorted last.
+"""
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+UA = "coil-deals (Quickshell desktop shell)"
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "coil", "deals.json")
+COUNTRY = os.environ.get("COIL_STEAM_CC", "at")
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return json.load(r)
+
+
+def owned():
+    try:
+        r = subprocess.run([os.path.join(HERE, "coil-games"), "list"], capture_output=True, text=True, timeout=20)
+        return {g["key"].split(":", 1)[1] for g in json.loads(r.stdout) if g.get("key", "").startswith("steam:")}
+    except Exception:
+        return set()
+
+
+def worth(d, low):
+    pct, n, off = int(d["steamRatingPercent"] or 0), int(d["steamRatingCount"] or 0), float(d["savings"])
+    liked = (pct >= 85 and n >= 1500) or (pct >= 80 and n >= 20000)
+    return liked and (off >= 50 or (off >= 33 and low))
+
+
+def fetch():
+    raw, seen = [], set()
+    for page in range(5):
+        q = urllib.parse.urlencode({"storeID": 1, "onSale": 1, "steamRating": 80, "sortBy": "Deal Rating",
+                                    "pageSize": 60, "pageNumber": page, "AAA": 0})
+        batch = get("https://www.cheapshark.com/api/1.0/deals?" + q)
+        for d in batch:
+            if d.get("steamAppID") and d["steamAppID"] not in seen:
+                seen.add(d["steamAppID"])
+                raw.append(d)
+        if len(batch) < 60:
+            break
+        time.sleep(0.4)
+    # all-time lowest price (USD, same currency as the sale price there)
+    lows = {}
+    ids = [d["gameID"] for d in raw]
+    for i in range(0, len(ids), 25):
+        try:
+            g = get("https://www.cheapshark.com/api/1.0/games?ids=" + ",".join(ids[i:i + 25]))
+            for gid, info in g.items():
+                lows[gid] = float((info.get("cheapestPriceEver") or {}).get("price") or 0)
+        except Exception:
+            pass
+        time.sleep(0.3)
+    cands = [d for d in raw if worth(d, float(d["salePrice"]) <= lows.get(d["gameID"], 0) + 0.01)]
+    # euro prices from Steam (only the price block, many games per request)
+    eur = {}
+    apps = [d["steamAppID"] for d in cands]
+    for i in range(0, len(apps), 40):
+        try:
+            r = get(f"https://store.steampowered.com/api/appdetails?appids={','.join(apps[i:i + 40])}&cc={COUNTRY}&filters=price_overview")
+            for aid, v in r.items():
+                p = (v.get("data") or {}) if v.get("success") else {}
+                if isinstance(p, dict) and p.get("price_overview"):
+                    eur[aid] = p["price_overview"]
+        except Exception:
+            pass
+        time.sleep(0.5)
+    mine = owned()
+    out = []
+    for d in cands:
+        p = eur.get(d["steamAppID"])
+        if not p or not p.get("discount_percent"):
+            continue                                     # not on sale here
+        low = float(d["salePrice"]) <= lows.get(d["gameID"], 0) + 0.01
+        pct, n = int(d["steamRatingPercent"]), int(d["steamRatingCount"])
+        off = p["discount_percent"]
+        out.append({
+            "appid": d["steamAppID"], "title": d["title"],
+            "price": p["final"] / 100, "normal": p["initial"] / 100, "currency": p.get("currency", "EUR"),
+            "off": off, "rating": pct, "reviews": n, "ratingText": d.get("steamRatingText") or "",
+            "metacritic": int(d.get("metacriticScore") or 0), "lowest": low,
+            "released": d.get("releaseDate") or 0,
+            "image": f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{d['steamAppID']}/header.jpg",
+            "url": f"https://store.steampowered.com/app/{d['steamAppID']}/",
+            "owned": d["steamAppID"] in mine,
+            # how good a deal: loved games, many reviews, big discounts, all-time lows first
+            "score": round((pct - 70) * math.log10(max(n, 10)) * (off / 100) * (1.25 if low else 1), 2),
+        })
+    out.sort(key=lambda x: (x["owned"], -x["score"]))
+    return out
+
+
+def main():
+    fresh = "--fresh" in sys.argv
+    if not fresh:
+        try:
+            if time.time() - os.path.getmtime(CACHE) < 6 * 3600:
+                with open(CACHE) as f:
+                    print(f.read())
+                return
+        except OSError:
+            pass
+    try:
+        data = {"time": time.time(), "country": COUNTRY, "deals": fetch()}
+    except Exception as e:
+        try:
+            with open(CACHE) as f:
+                old = json.load(f)
+            old["error"] = str(e)
+            print(json.dumps(old))
+        except (OSError, ValueError):
+            print(json.dumps({"time": time.time(), "deals": [], "error": str(e)}))
+        return
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    with open(CACHE + ".tmp", "w") as f:
+        json.dump(data, f)
+    os.replace(CACHE + ".tmp", CACHE)
+    print(json.dumps(data))
+
+
+if __name__ == "__main__":
+    main()
