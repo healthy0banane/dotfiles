@@ -6,6 +6,8 @@
   coil-voice listen                listen for one command now (SUPER+Y)
   coil-voice cancel                stop listening
   coil-voice wake on|off|toggle    "hey coil" wake word (off by default)
+  coil-voice gaming on|off         gaming mode: "hey coil" sleeps (mic closed) until off; SUPER+Y
+                                   still works. coil's game mode does this while a game runs.
   coil-voice run TEXT              do TEXT as if it had been said
   coil-voice parse TEXT            show what TEXT would do, without doing it
   coil-voice plan TEXT             the same, asking Claude when the fast path doesn't know it
@@ -1477,12 +1479,13 @@ class Daemon:
         import numpy as np
         self.np = np
         self.cfg = settings()
-        self.status = {"state": "loading", "level": 0, "text": "", "reply": "", "ok": True, "wake": self.cfg["wake"], "time": time.time()}
+        self.status = {"state": "loading", "level": 0, "text": "", "reply": "", "ok": True, "wake": self.cfg["wake"], "gaming": False, "time": time.time()}
         self.lock = threading.Lock()
         self.listen_now = threading.Event()
         self.cancel = threading.Event()
         self.proc = None
         self.wake_rec = None
+        self.gaming = False             # gaming mode: wake word paused (not saved; the shell sets it)
         self.write()
         from faster_whisper import WhisperModel
         self.whisper = WhisperModel(self.cfg["model"], device="cpu", compute_type="int8",
@@ -1495,6 +1498,9 @@ class Daemon:
         with open(STATUS + ".tmp", "w") as f:
             json.dump(self.status, f)
         os.replace(STATUS + ".tmp", STATUS)
+
+    def waking(self):
+        return self.cfg["wake"] and not self.gaming
 
     def set(self, **kw):
         with self.lock:
@@ -1704,6 +1710,9 @@ class Daemon:
                     s["wake"] = on
                     save_settings(s)
                     self.set(wake=on)
+                elif cmd == "gaming":
+                    self.gaming = {"on": True, "off": False}.get(arg, not self.gaming)
+                    self.set(gaming=self.gaming)
                 elif cmd == "reload":
                     self.cfg.update({k: v for k, v in settings().items() if k != "model"})
                     self.wake_rec = None
@@ -1732,12 +1741,12 @@ class Daemon:
         threading.Thread(target=self.serve, daemon=True).start()
         threading.Thread(target=self.reminder_loop, daemon=True).start()
         while True:
-            if self.cfg["wake"]:
+            if self.waking():
                 self.wake_loop()
             else:
                 self.mic_close()
                 self.listen_now.wait(1.0)
-                if self.listen_now.is_set() and not self.cfg["wake"]:
+                if self.listen_now.is_set() and not self.waking():
                     self.listen_now.clear()
                     try:
                         self.mic_open()
@@ -1751,7 +1760,7 @@ class Daemon:
         self.mic_open()
         ring = []
         try:
-            while self.cfg["wake"]:
+            while self.waking():
                 if self.listen_now.is_set():
                     self.listen_now.clear()
                     self.handle()
@@ -1839,6 +1848,8 @@ def main():
             s = settings()
             s["wake"] = {"on": True, "off": False}.get(a[1] if len(a) > 1 else "", not s["wake"])
             save_settings(s)
+    elif cmd == "gaming":
+        send("gaming " + (a[1] if len(a) > 1 else "toggle"))
     elif cmd == "reload":
         send("reload")
     elif cmd == "status":

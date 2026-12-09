@@ -5,7 +5,8 @@ import Quickshell.Io
 
 // Game library for the launcher (SUPER+G), from bin/coil-games.
 // Game mode: while a game runs, the effects that cost GPU/CPU time are
-// switched off and notifications go quiet; both come back when it closes.
+// switched off, notifications go quiet and the "hey coil" wake word sleeps
+// (SUPER+Y still works); all of it comes back when it closes.
 Singleton {
     id: root
 
@@ -55,10 +56,12 @@ Singleton {
             saved = s;
             pending = heavy.map(n => [n, false]);
             Notifs.dnd = true;
+            Voice.setGaming(true);
             stepper.start();
         } else if (!playing && saved) {
             pending = heavy.map(n => [n, saved[n]]);
             Notifs.dnd = saved.dnd;
+            Voice.setGaming(false);
             saved = null;
             stepper.start();
             refresh();                       // playtime changed
@@ -108,7 +111,8 @@ Singleton {
         running: true; repeat: true; triggeredOnStart: true
         onTriggered: poll.running = true
     }
-    Component.onCompleted: lister.running = true
+    // a shell restart forgets the game; the next poll pauses "hey coil" again if one runs
+    Component.onCompleted: { lister.running = true; Voice.setGaming(false); }
 
     IpcHandler {
         target: "games"

@@ -118,7 +118,7 @@ PanelWindow {
         }
         // voice: shown while "hey coil" is on (the mic is open) or while listening
         Island {
-            visible: Voice.wake || Voice.state === "listening" || Voice.state === "thinking"
+            visible: Voice.wakeLive || Voice.state === "listening" || Voice.state === "thinking"
             padding: 8
             border.color: Voice.state === "listening" ? Qt.alpha(Theme.accent, 0.8) : Theme.border
             Chip {

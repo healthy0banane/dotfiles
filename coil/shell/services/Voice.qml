@@ -17,6 +17,8 @@ Singleton {
     readonly property string reply: data.reply || ""
     readonly property bool ok: data.ok !== false
     readonly property bool wake: !!data.wake
+    readonly property bool gaming: !!data.gaming                 // gaming mode: "hey coil" is paused
+    readonly property bool wakeLive: wake && !gaming             // mic open for the wake word
     readonly property bool viaClaude: data.via === "claude"      // the sentence was sent to Claude to understand it
     readonly property bool followup: !!data.followup             // listening for a follow-up after an answer
     // "done" stays on screen for a moment
@@ -25,6 +27,7 @@ Singleton {
     function listen() { Quickshell.execDetached([tool, "listen"]); }
     function cancel() { Quickshell.execDetached([tool, "cancel"]); }
     function toggleWake() { Quickshell.execDetached([tool, "wake", "toggle"]); }
+    function setGaming(on) { Quickshell.execDetached([tool, "gaming", on ? "on" : "off"]); }
 
     FileView {
         id: fv
@@ -49,6 +52,7 @@ Singleton {
         target: "voice"
         function listen(): void { root.listen(); }
         function wake(): void { root.toggleWake(); }
+        function gaming(): void { root.setGaming(!root.gaming); }
         function status(): string { return JSON.stringify(root.data); }
     }
 }
