@@ -317,7 +317,7 @@ def action_cmd(argv):
     if a == "world":
         return "Update everything", [h, "-Syu"] if h else ["sudo", "pacman", "-Syu"]
     if a == "depclean":
-        return "Remove unneeded packages", ["sh", "-c", "o=$(pacman -Qdtq); [ -n \"$o\" ] && sudo pacman -Rns $o || echo 'Nothing to remove.'"]
+        return "Remove unneeded packages", ["sh", "-c", "o=$(pacman -Qdtq); if [ -n \"$o\" ]; then sudo pacman -Rns $o; else echo 'Nothing to remove.'; fi"]
     if a == "news-read":
         return "Mark news read", [SELF, "_newsread"]
     if a in ("install", "remove") and len(argv) == 2 and ATOM_RE.match(argv[1]):

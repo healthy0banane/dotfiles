@@ -4,6 +4,9 @@
 Description=Coil desktop shell (Quickshell)
 PartOf=graphical-session.target
 After=graphical-session.target pipewire.service wireplumber.service
+# max 5 restarts a minute (these belong in [Unit]; in [Service] systemd ignores the interval)
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -19,8 +22,6 @@ ExecStart=/usr/bin/quickshell -c coil $COIL_ARGS
 ExecReload=/usr/bin/touch %h/.config/quickshell/coil/shell.qml
 Restart=on-failure
 RestartSec=2
-StartLimitIntervalSec=60
-StartLimitBurst=5
 StandardOutput=append:%S/coil/coil.log
 StandardError=inherit
 
