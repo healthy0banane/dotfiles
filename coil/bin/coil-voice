@@ -11,6 +11,7 @@
   coil-voice plan TEXT             the same, asking Claude when the fast path doesn't know it
   coil-voice undo-entry TIME       undo one entry of the history (~/.local/state/coil/voice-history.jsonl)
   coil-voice reminder-delete ID    delete a reminder (~/.local/state/coil/reminders.json)
+  coil-voice claude-chat URL|off   send "Claude app …" requests to this claude.ai chat (or project), not a new chat
 
 Also understood (voice or text): "undo", "do that again", "remind me at 6 to …", "remind me in
 20 minutes to …", "what are my reminders", routines by name ("gaming time"; edit them in the chat
@@ -454,17 +455,26 @@ def claude_bin():
     return None
 
 
+CLAUDE_CLASS = "brave-claude.ai__"     # the Claude app (apps/claude/claude-app)
+CLAUDE_CHAT_RE = re.compile(r"^https://claude\.ai/(?:(?:chat|project)/[0-9a-f-]{36}|code/project/[A-Za-z0-9_-]+)$")
+
+
 def open_claude_app(message):
-    """A new chat in the Claude app (claude.ai as a Brave app window, like ~/.local/bin/claude-app)
-    with `message` already typed in. Nothing is sent: you read it and press Enter."""
+    """The Claude app (claude.ai as a Brave app window, like ~/.local/bin/claude-app) with `message`
+    typed in — in coil's own chat / project when one is set (coil-voice claude-chat URL), else a new chat.
+    Nothing is sent: you read it and press Enter. Other Claude app windows are closed.
+    The coil extension (extras/soundcloud-voice) types the text when the link ends in #coil-msg=…;
+    a new chat also gets ?q=, which claude.ai fills in by itself."""
     import urllib.parse
     brave = brave_bin()
     if not brave:
         return False, "Brave isn't installed"
-    url = "https://claude.ai/new"
-    if message.strip():
-        url += "?q=" + urllib.parse.quote(message.strip()[:14000])
-    detach([brave, "--ozone-platform=wayland", "--app=" + url])
+    chat = str(settings().get("claude_chat") or "")
+    url = chat if CLAUDE_CHAT_RE.match(chat) else "https://claude.ai/new"
+    msg = urllib.parse.quote(message.strip()[:14000])
+    if msg:
+        url += ("?q=" + msg if url.endswith("/new") else "") + "#coil-msg=" + msg
+    open_as_only_window(brave, CLAUDE_CLASS, url)
     return True, ""
 
 
@@ -569,30 +579,57 @@ def brave_bin():
     return p if os.access(p, os.X_OK) else None
 
 
-def soundcloud_windows():
-    """{address: class} of every SoundCloud app window."""
+def app_windows(prefix):
+    """{address: class} of every Brave app window whose class starts with `prefix`."""
     r = sh(["hyprctl", "clients", "-j"])
     try:
-        return {c["address"]: c["class"] for c in json.loads(r.stdout) if c.get("class", "").startswith(APP_CLASS)}
+        return {c["address"]: c["class"] for c in json.loads(r.stdout) if c.get("class", "").startswith(prefix)}
     except (AttributeError, ValueError, KeyError, TypeError):
         return {}
 
 
-def song_class(page):
+def page_class(prefix, page):
     """The window class Brave gives an --app window for this page:
     https://soundcloud.com/foofighters/everlong → brave-soundcloud.com__foofighters_everlong-…"""
     import urllib.parse
-    return APP_CLASS + urllib.parse.urlsplit(page).path.lstrip("/").replace("/", "_") + "-"
+    return prefix + urllib.parse.urlsplit(page).path.lstrip("/").replace("/", "_") + "-"
 
 
-def extra_soundcloud(wins, old, cls):
-    """Windows to close so only the song's new window is left — None while that hasn't appeared.
-    A SoundCloud window opened just before (e.g. "open SoundCloud and play …") isn't in `old`
-    but has to go too."""
+def extra_windows(wins, old, cls):
+    """Windows to close so only the new window for the page is left — None while that hasn't
+    appeared. One opened just before (e.g. "open SoundCloud and play …") isn't in `old` but goes too."""
     mine = [a for a, c in wins.items() if a not in old and c.startswith(cls)]
     if not mine:
         return None
     return [a for a in wins if a != mine[0]]
+
+
+def open_as_only_window(brave, prefix, url):
+    """Open `url` as a Brave app window, then close the site's other app windows, so there's one."""
+    old = app_windows(prefix)
+    detach([brave, "--ozone-platform=wayland", "--app=" + url])
+    cls = page_class(prefix, url)
+
+    # once the new window is up close the others — for a few seconds more too, since one
+    # opened by an earlier step ("open SoundCloud and …") can show up late
+    def tidy():
+        closed, seen = set(), None
+        for i in range(60):
+            time.sleep(0.25)
+            extra = extra_windows(app_windows(prefix), old, cls)
+            if extra is None:
+                if i >= 39:
+                    return                        # the new window never came: leave everything
+                continue
+            if seen is None:
+                seen = i
+            for addr in extra:
+                if addr not in closed:
+                    closed.add(addr)
+                    dispatch(f'hl.dsp.window.close({{ window = "address:{addr}" }})')
+            if i - seen >= 20:
+                return
+    threading.Thread(target=tidy, daemon=True).start()
 
 
 def play_song(query):
@@ -613,32 +650,8 @@ def play_song(query):
     brave = brave_bin()
     if not brave:
         return False, "Brave isn't installed"
-    old = soundcloud_windows()
     sh(["playerctl", "--all-players", "pause"])
-    detach([brave, "--ozone-platform=wayland", f"--app={page}#coil-play"])
-
-    # keep one SoundCloud window: once the song's is up, close the others — for a few seconds
-    # more too, since one opened by an earlier step ("open SoundCloud and …") can show up late
-    cls = song_class(page)
-
-    def tidy():
-        closed, seen = set(), None
-        for i in range(60):
-            time.sleep(0.25)
-            extra = extra_soundcloud(soundcloud_windows(), old, cls)
-            if extra is None:
-                if i >= 39:
-                    return                        # the song's window never came: leave everything
-                continue
-            if seen is None:
-                seen = i
-            for addr in extra:
-                if addr not in closed:
-                    closed.add(addr)
-                    dispatch(f'hl.dsp.window.close({{ window = "address:{addr}" }})')
-            if seen is not None and i - seen >= 20:
-                return
-    threading.Thread(target=tidy, daemon=True).start()
+    open_as_only_window(brave, APP_CLASS, f"{page}#coil-play")
 
     title = song["title"]
     if song["artist"] and song["artist"].lower() not in title.lower():
@@ -1765,6 +1778,19 @@ def main():
                 print("undone")
                 return
         print("nothing to undo")
+    elif cmd == "claude-chat" and len(a) == 2:
+        s = settings()
+        url = a[1].split("?")[0].split("#")[0].rstrip("/")
+        if a[1] in ("off", "none", "new"):
+            s.pop("claude_chat", None)
+            print("Claude app requests open a new chat")
+        elif CLAUDE_CHAT_RE.match(url):
+            s["claude_chat"] = url
+            print("Claude app requests go to " + url)
+        else:
+            sys.exit("coil-voice: give the chat's or project's address, like https://claude.ai/chat/1234abcd-…")
+        save_settings(s)
+        send("reload")
     elif cmd == "reminder-delete" and len(a) == 2:
         save_json(REMINDERS, [r for r in load_json(REMINDERS, []) if r.get("id") != a[1]])
     elif cmd == "plan" and len(a) > 1:
