@@ -256,6 +256,8 @@ def parse(text, lang="en"):
             c["task"] = spoken[0].upper() + spoken[1:]
         return c
     if c:
+        if re.search(r"\bnew (?:terminal|session|window|chat)\b|\bneue[nmsr]? (?:terminal|sitzung|fenster)\b", normalize(text, numbers=False)):
+            c["fresh"] = True
         if c.get("task"):
             # Claude gets your sentence as you said it (minus "hey coil")
             spoken = re.sub(r"(?i)^\W*(?:hey|hi|ok|okay|hallo)\s+(?:coil|coal|cole|koil)\b\W*", "", text.strip())
@@ -469,6 +471,11 @@ def open_claude_app(message):
     brave = brave_bin()
     if not brave:
         return False, "Brave isn't installed"
+    # a Claude window is open: type it in there (no new window, it stays where it is)
+    open_wins = sorted((c for c in clients() if c.get("class", "").startswith(CLAUDE_CLASS)),
+                       key=lambda c: c.get("focusHistoryID", 99))
+    if open_wins and message.strip() and paste_into(open_wins[0]["address"], message.strip(), "CTRL"):
+        return True, ""
     chat = str(settings().get("claude_chat") or "")
     url = chat if CLAUDE_CHAT_RE.match(chat) else "https://claude.ai/new"
     msg = urllib.parse.quote(message.strip()[:14000])
@@ -485,7 +492,78 @@ def projects_dir():
     return os.path.join(HOME, "Projects")
 
 
+TERMINALS = ("kitty", "foot", "Alacritty", "alacritty", "org.wezfurlong.wezterm")
+
+
+def clients():
+    r = sh(["hyprctl", "clients", "-j"])
+    try:
+        return json.loads(r.stdout)
+    except (AttributeError, ValueError, TypeError):
+        return []
+
+
+def has_process(pid, name):
+    """Whether a process called `name` runs under `pid` (any depth)."""
+    kids = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                with open(f"/proc/{d}/stat") as f:
+                    st = f.read()
+                comm = st[st.index("(") + 1:st.rindex(")")]
+                ppid = int(st[st.rindex(")") + 2:].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            kids.setdefault(ppid, []).append((int(d), comm))
+    todo = [pid]
+    while todo:
+        for child, comm in kids.get(todo.pop(), []):
+            if comm == name:
+                return True
+            todo.append(child)
+    return False
+
+
+def claude_code_window():
+    """The terminal window running Claude Code that you used last, or None."""
+    wins = [c for c in clients() if c.get("class") in TERMINALS and has_process(c.get("pid", -1), "claude")]
+    wins.sort(key=lambda c: c.get("focusHistoryID", 99))
+    return wins[0]["address"] if wins else None
+
+
+def paste_into(addr, text, mods):
+    """Type `text` into the window at `addr` by pasting it (clipboard, then Ctrl+V or Ctrl+Shift+V).
+    No Enter: you read it and send it. Your clipboard is put back a moment later."""
+    old = sh(["wl-paste", "-n", "-t", "text/plain"])
+    saved = old.stdout if old is not None and old.returncode == 0 else None
+    try:
+        # DEVNULL, not captured: wl-copy stays in the background to serve the clipboard
+        subprocess.run(["wl-copy"], input=text, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    dispatch(f'hl.dsp.focus({{ window = "address:{addr}" }})')
+    time.sleep(0.3)
+    dispatch(f'hl.dsp.send_shortcut({{ mods = "{mods}", key = "V", window = "address:{addr}" }})')
+
+    def restore():
+        time.sleep(1.5)
+        if saved:
+            subprocess.run(["wl-copy"], input=saved, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Thread(target=restore, daemon=True).start()
+    return True
+
+
 def start_claude(a):
+    # Claude Code already running in a terminal (like the session you're talking to):
+    # type it in there instead of opening a new one — unless you asked for a new session
+    if not a.get("fresh"):
+        w = claude_code_window()
+        if w and a["mode"] == "continue":
+            dispatch(f'hl.dsp.focus({{ window = "address:{w}" }})')
+            return True, "Claude Code is already open"
+        if w and a.get("task") and paste_into(w, a["task"], "CTRL SHIFT"):
+            return True, "Typed it into Claude Code — press Enter to send"
     exe = claude_bin()
     if not exe:
         return False, "Claude Code isn't installed"
