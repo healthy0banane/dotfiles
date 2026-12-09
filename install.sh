@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dotfiles installer — Hyprland + Coil (Gentoo/OpenRC).
+# Dotfiles installer — Hyprland + Coil (Gentoo/OpenRC or Arch/CachyOS/systemd).
 #
 # Usage:
 #   git clone https://github.com/healthy0banane/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh
@@ -31,11 +31,11 @@ die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 # ── locate (or fetch) the repo ──────────────────────────────
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
 if [ -z "$HERE" ] || [ ! -f "$HERE/hypr/hyprland.lua" ]; then
-	command -v git >/dev/null || die "git is required (sudo emerge -av dev-vcs/git)"
+	command -v git >/dev/null || die "git is required (Gentoo: sudo emerge -av dev-vcs/git · Arch: sudo pacman -S git)"
 	if [ -d "$DEST/.git" ]; then
 		say "updating $DEST"; git -C "$DEST" pull --ff-only
 	else
-		say "cloning into $DEST (private repo: you may be asked to log in)"
+		say "cloning into $DEST"
 		git clone "$REPO_URL" "$DEST"
 	fi
 	if [ "$WITH_COIL" = 1 ]; then exec sh "$DEST/install.sh"; else exec sh "$DEST/install.sh" --no-coil; fi
@@ -54,7 +54,7 @@ link() { # src dst
 
 # ── Hyprland ────────────────────────────────────────────────
 command -v Hyprland >/dev/null 2>&1 || command -v hyprland >/dev/null 2>&1 \
-	|| warn "Hyprland not found — install gui-wm/hyprland"
+	|| warn "Hyprland not found — install it (Gentoo: gui-wm/hyprland · Arch: hyprland)"
 mkdir -p "$CFG/hypr"
 link "$HERE/hypr/hyprland.lua" "$CFG/hypr/hyprland.lua"
 
@@ -73,8 +73,8 @@ fi
 link "$HERE/apps/coil-disk/coil-disk.desktop"   "$DATA/applications/coil-disk.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" || true
-command -v playerctl >/dev/null 2>&1 || warn "playerctl not found — media keys need media-sound/playerctl"
-command -v cava >/dev/null 2>&1 || warn "cava not found — SUPER+ALT+V needs media-sound/cava"
+command -v playerctl >/dev/null 2>&1 || warn "playerctl not found — media keys need playerctl"
+command -v cava >/dev/null 2>&1 || warn "cava not found — SUPER+ALT+V needs cava"
 
 # ── Coil shell ──────────────────────────────────────────────
 if [ "$WITH_COIL" = 1 ]; then
