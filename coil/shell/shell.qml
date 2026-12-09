@@ -34,6 +34,7 @@ ShellRoot {
     DownloadsPanel {}
     MangaPanel {}
     MangaReader {}
+    VoicePill {}
     Peek {}
     ClipboardPanel {}
     Pet {}
@@ -65,5 +66,6 @@ ShellRoot {
         Games.gameMode;        // game library + game mode
         Trading.available;     // trading bot dashboard + bar badge
         Manga.lang;            // manga library + new-chapter checks
+        Voice.state;           // voice control status
     }
 }

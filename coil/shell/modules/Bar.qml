@@ -116,6 +116,18 @@ PanelWindow {
                 color: Theme.accent
             }
         }
+        // voice: shown while "hey coil" is on (the mic is open) or while listening
+        Island {
+            visible: Voice.wake || Voice.state === "listening" || Voice.state === "thinking"
+            padding: 8
+            border.color: Voice.state === "listening" ? Qt.alpha(Theme.accent, 0.8) : Theme.border
+            Chip {
+                glyph: "🎙"
+                label: Voice.state === "listening" ? "listening" : Voice.state === "thinking" ? "…" : "hey coil"
+                tint: Voice.state === "listening" ? Theme.accent : Theme.subtext
+                onClicked: Voice.state === "listening" ? Voice.cancel() : Voice.toggleWake()
+            }
+        }
         // trading bot: today's P/L (click for the dashboard, SUPER+T)
         Island {
             visible: Trading.badge && Trading.ok

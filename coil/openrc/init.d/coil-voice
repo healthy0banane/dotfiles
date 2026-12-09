@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Coil voice control — `coil-voice daemon` under supervise-daemon.
+# Needs `coil-voice setup` once (venv + offline speech models).
+
+description="Coil voice control (offline: Vosk wake word + Whisper)"
+
+supervisor="supervise-daemon"
+command="${HOME}/.local/bin/coil-voice"
+command_args="daemon"
+respawn_delay=10
+respawn_max=5
+respawn_period=3600
+
+start_pre() {
+	_envfile="${XDG_RUNTIME_DIR}/coil/session.env"
+	# parecord, notify-send and hyprctl need the session
+	[ -r "${_envfile}" ] && { set -a; . "${_envfile}"; set +a; }
+	[ -x "${HOME}/.local/share/coil/voice/venv/bin/python" ] || {
+		eerror "run 'coil-voice setup' first"
+		return 1
+	}
+	return 0
+}

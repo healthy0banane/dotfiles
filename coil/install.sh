@@ -55,6 +55,8 @@ link "$HERE/bin/coil-portage"              "$BIN/coil-portage"
 link "$HERE/bin/coil-games"                "$BIN/coil-games"
 link "$HERE/bin/coil-downloads"            "$BIN/coil-downloads"
 link "$HERE/bin/coil-manga"                "$BIN/coil-manga"
+link "$HERE/bin/coil-voice"                "$BIN/coil-voice"
+link "$HERE/openrc/init.d/coil-voice"     "$CFG/rc/init.d/coil-voice"
 link "$HERE/openrc/init.d/coil-downloads" "$CFG/rc/init.d/coil-downloads"
 link "$HERE/hypr/coil.lua"                "$CFG/hypr/coil.lua"
 # conf.d is user-tunable: copy once, never overwrite

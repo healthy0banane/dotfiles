@@ -1,0 +1,768 @@
+#!/usr/bin/env python3
+"""coil-voice — offline voice control for coil.
+
+  coil-voice setup                 create the venv and download the speech models (once)
+  coil-voice daemon                run the listener (the coil-voice OpenRC user service)
+  coil-voice listen                listen for one command now (SUPER+Y)
+  coil-voice cancel                stop listening
+  coil-voice wake on|off|toggle    "hey coil" wake word (off by default)
+  coil-voice run TEXT              do TEXT as if it had been said
+  coil-voice parse TEXT            show what TEXT would do, without doing it
+
+Speech never leaves the PC: Vosk spots the wake word, Whisper (faster-whisper)
+turns the command into text, and nothing is recorded to disk. The microphone
+is only open while listening, or all the time when the wake word is on (the
+bar shows a mic while it is).
+
+Settings: ~/.local/state/coil/voice.json
+  {"wake": false, "lang": "en", "model": "base", "speak": true}
+"""
+import difflib
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+HOME = os.path.expanduser("~")
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", "coil", "voice")
+VENV = os.path.join(DATA, "venv")
+VPY = os.path.join(VENV, "bin", "python")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "coil")
+SETTINGS = os.path.join(STATE_DIR, "voice.json")
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/coil-{os.getuid()}", "coil")
+SOCK = os.path.join(RUN, "voice.sock")
+STATUS = os.path.join(RUN, "voice-state.json")
+VOSK_MODELS = {
+    "en": "vosk-model-small-en-us-0.15",
+    "de": "vosk-model-small-de-0.15",
+}
+RATE = 16000
+QS = ["quickshell", "-c", "coil", "ipc", "call"]
+SOUND_DONE = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+SOUND_START = "/usr/share/sounds/freedesktop/stereo/message.oga"
+
+
+def settings():
+    s = {"wake": False, "lang": "en", "model": "base", "speak": True}
+    try:
+        with open(SETTINGS) as f:
+            s.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_settings(s):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(SETTINGS + ".tmp", "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(SETTINGS + ".tmp", SETTINGS)
+
+
+# ── commands: text → action ──────────────────────────────────────────────
+
+NUMBERS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+    "ninety": 90, "hundred": 100, "a hundred": 100,
+    "null": 0, "eins": 1, "ein": 1, "eine": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5,
+    "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "zwanzig": 20, "dreißig": 30,
+    "vierzig": 40, "fünfzig": 50, "sechzig": 60, "siebzig": 70, "achtzig": 80, "neunzig": 90, "hundert": 100,
+}
+PANELS = {
+    "settings": "settings", "setting": "settings", "einstellungen": "settings",
+    "games": "games", "game launcher": "games", "game library": "games", "spiele": "games",
+    "manga": "manga", "manga reader": "manga", "mangas": "manga",
+    "trading": "trading", "trading bot": "trading", "trading dashboard": "trading", "bot": "trading",
+    "downloads": "downloads", "download": "downloads",
+    "launcher": "launcher", "app launcher": "launcher", "apps": "launcher",
+    "wallpapers": "walls", "wallpaper": "walls", "wallpaper picker": "walls", "hintergrundbilder": "walls",
+    "keybinds": "keys", "shortcuts": "keys", "key binds": "keys",
+    "power menu": "power", "hub": "hub", "control hub": "hub", "services": "services",
+}
+SITES = {
+    "youtube": "https://www.youtube.com", "github": "https://github.com", "lichess": "https://lichess.org",
+    "mangadex": "https://mangadex.org", "reddit": "https://www.reddit.com", "twitch": "https://www.twitch.tv",
+    "gmail": "https://mail.google.com", "wikipedia": "https://www.wikipedia.org", "netflix": "https://www.netflix.com",
+    "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "soundcloud": "https://soundcloud.com",
+    "spotify": "https://open.spotify.com", "discord": "https://discord.com/app", "amazon": "https://www.amazon.de",
+}
+FILLER = r"^(?:(?:hey|hi|ok|okay|hallo)\s+(?:coil|coal|cole|koil|call|kohl)\b[\s,]*)?(?:(?:please|bitte|can you|could you|would you|kannst du|can u)\s+)*"
+
+
+def normalize(text):
+    t = text.lower().strip()
+    t = re.sub(r"[“”\"'`´’]", "", t)
+    t = re.sub(r"[.,!?;:]+", " ", t)
+    t = re.sub(r"([a-zäöüß])(\d)", r"\1 \2", t)          # "workspace3" → "workspace 3"
+    t = re.sub(FILLER, "", t.strip())
+    t = re.sub(r"\s+(?:please|bitte)$", "", t)
+    # number words → digits; "twenty five" → 25
+    t = re.sub(r"\ba hundred\b", "100", t)
+    words = "|".join(sorted(map(re.escape, (k for k in NUMBERS if " " not in k)), key=len, reverse=True))
+    t = re.sub(rf"\b(?:{words})\b", lambda m: str(NUMBERS[m.group(0)]), t)
+    t = re.sub(r"\b([2-9]0) ([1-9])\b", lambda m: str(int(m.group(1)) + int(m.group(2))), t)
+    t = re.sub(r"\b([1-9])und([2-9]0)\b", lambda m: str(int(m.group(1)) + int(m.group(2))), t)
+    t = t.replace(" percent", "").replace(" prozent", "").replace("%", "")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_apps = None
+
+
+def apps():
+    """Desktop applications: [(name, id, extra words)]."""
+    global _apps
+    if _apps is not None:
+        return _apps
+    dirs = [os.path.join(HOME, ".local/share/applications")]
+    dirs += [os.path.join(d, "applications") for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    dirs += [HOME + "/.local/share/flatpak/exports/share/applications", "/var/lib/flatpak/exports/share/applications"]
+    seen, out = set(), []
+    for d in dirs:
+        for f in sorted(glob.glob(os.path.join(d, "*.desktop"))):
+            did = os.path.basename(f)[:-8]
+            if did in seen:
+                continue
+            seen.add(did)
+            entry = {}
+            try:
+                with open(f, errors="replace") as fh:
+                    section = None
+                    for line in fh:
+                        line = line.strip()
+                        if line.startswith("["):
+                            section = line
+                            continue
+                        if section == "[Desktop Entry]" and "=" in line:
+                            k, v = line.split("=", 1)
+                            entry.setdefault(k, v)
+            except OSError:
+                continue
+            if entry.get("NoDisplay") == "true" or entry.get("Hidden") == "true" or entry.get("Type", "Application") != "Application":
+                continue
+            name = re.sub(r"\s*\([^)]*\)\s*$", "", entry.get("Name", did)).strip() or did
+            extra = " ".join([entry.get("GenericName", ""), entry.get("Keywords", "").replace(";", " "), did.split(".")[-1]])
+            out.append((name, did, extra.lower()))
+    _apps = out
+    return out
+
+
+def find_app(q):
+    q = q.strip().lower()
+    q = re.sub(r"^(?:the|my|die|den|das)\s+", "", q)
+    q = re.sub(r"\s+(?:app|application|browser|program|programm)$", "", q) or q
+    best, score = None, 0.0
+    for name, did, extra in apps():
+        n = name.lower()
+        s = difflib.SequenceMatcher(None, q, n).ratio()
+        if n == q or did.lower().split(".")[-1] == q.replace(" ", ""):
+            s = 2.0
+        elif n.startswith(q) or q in n.split():
+            s = max(s, 0.9)
+        elif q.replace(" ", "") in n.replace(" ", ""):
+            s = max(s, 0.85)
+        elif q in extra.split():
+            s = max(s, 0.78)
+        if s > score:
+            best, score = (name, did), s
+    return best if score >= 0.72 else None
+
+
+def games():
+    try:
+        r = subprocess.run(QS + ["games", "games"], capture_output=True, text=True, timeout=3)
+        return json.loads(r.stdout or "[]")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def find_game(q, listing=None):
+    best, score = None, 0.0
+    for key, name in listing if listing is not None else games():
+        s = difflib.SequenceMatcher(None, q, name.lower()).ratio()
+        if name.lower().startswith(q) or q in name.lower():
+            s = max(s, 0.9)
+        if s > score:
+            best, score = (key, name), s
+    return best if score >= 0.7 else None
+
+
+def parse(text, lang="en"):
+    """→ {"do": action, ...args, "say": confirmation}. Never runs anything."""
+    t = normalize(text)
+    if not t:
+        return {"do": "none", "say": ""}
+    m = lambda p: re.fullmatch(p, t)
+    s = lambda p: re.search(p, t)
+
+    if m(r"(?:cancel|never ?mind|nothing|stop listening|forget it|abbrechen|vergiss es|nichts)"):
+        return {"do": "none", "say": "OK"}
+    # timers
+    r = s(r"(?:timer|wecker|remind me)\D*?(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|sekunde|minute|stunde)")
+    if r:
+        n, unit = float(r.group(1)), r.group(2)
+        secs = n * (3600 if unit.startswith(("hour", "stunde")) else 1 if unit.startswith(("sec", "sekunde")) else 60)
+        label = f"{r.group(1)} {unit}{'s' if n != 1 and unit.isascii() and not unit.endswith('s') else ''}"
+        return {"do": "timer", "seconds": int(secs), "label": label, "say": f"Timer set for {label}"}
+    if s(r"\b(?:what time|whats the time|what is the time|wie spät|wieviel uhr|wie viel uhr)\b") or m(r"(?:time|uhrzeit)"):
+        return {"do": "time", "say": ""}
+    if s(r"\b(?:what day|whats the date|what is the date|which day|welcher tag|welches datum|datum)\b"):
+        return {"do": "date", "say": ""}
+    # volume
+    r = m(r"(?:set |turn |make )?(?:the )?(?:volume|lautstärke)(?: to| auf)? (\d+)") or m(r"(?:volume|lautstärke) (\d+)")
+    if r:
+        return {"do": "volume", "to": max(0, min(100, int(r.group(1)))), "say": f"Volume {r.group(1)}%"}
+    if s(r"\b(?:unmute|ton an)\b"):
+        return {"do": "mute", "say": "Unmuted"}
+    if s(r"\b(?:mute|stumm|ton aus)\b"):
+        return {"do": "mute", "say": "Muted"}
+    if s(r"\b(?:volume up|louder|turn (?:it|the volume|the music) up|lauter)\b"):
+        return {"do": "volstep", "by": 10, "say": "Louder"}
+    if s(r"\b(?:volume down|quieter|softer|turn (?:it|the volume|the music) down|leiser)\b"):
+        return {"do": "volstep", "by": -10, "say": "Quieter"}
+    # media
+    if s(r"\b(?:next (?:song|track)|skip(?: (?:this|the) song)?|nächstes lied|nächster song|überspringen)\b"):
+        return {"do": "media", "cmd": "next", "say": "Next song"}
+    if s(r"\b(?:previous (?:song|track)|last song|go back a song|vorheriges lied|letztes lied)\b"):
+        return {"do": "media", "cmd": "previous", "say": "Previous song"}
+    if s(r"\b(?:whats playing|what is playing|what song is this|which song is this|welches lied|was läuft)\b"):
+        return {"do": "nowplaying", "say": ""}
+    if m(r"(?:pause|stop(?: the)? music|pause(?: the)? music|music (?:off|stop)|pausieren|musik (?:aus|stopp|pause))"):
+        return {"do": "media", "cmd": "pause", "say": "Paused"}
+    if m(r"(?:play|resume|continue|play(?: the)? music|resume(?: the)? music|unpause|weiter|musik (?:an|weiter)|abspielen)"):
+        return {"do": "media", "cmd": "play", "say": "Playing"}
+    # workspaces / windows
+    r = s(r"(?:workspace|desktop|arbeitsfläche|arbeitsbereich) (\d+)")
+    if r:
+        return {"do": "workspace", "n": int(r.group(1)), "say": f"Workspace {r.group(1)}"}
+    if s(r"\b(?:close (?:this |the |that )?(?:window|app|program)|kill (?:this|the) window|fenster schließen|schließe? (?:das|dieses) fenster)\b"):
+        return {"do": "close", "say": "Closed"}
+    # coil things
+    if s(r"\block (?:the |my )?(?:screen|computer|pc)\b|bildschirm sperren|\bsperren\b") or m(r"lock"):
+        return {"do": "lock", "say": "Locking"}
+    if s(r"\bnight ?light\b|\bnachtlicht\b"):
+        on = not s(r"\b(?:off|aus|disable)\b")
+        return {"do": "nightlight", "on": on, "say": "Night light " + ("on" if on else "off")}
+    if s(r"\b(?:do not disturb|dont disturb|nicht stören|focus mode)\b"):
+        return {"do": "dnd", "say": "Do not disturb toggled"}
+    if s(r"\b(?:clear|dismiss) (?:all |the |my )?notifications\b|benachrichtigungen löschen"):
+        return {"do": "clearnotifs", "say": "Notifications cleared"}
+    if s(r"\b(?:screenshot|screen shot|bildschirmfoto)\b"):
+        return {"do": "screenshot", "say": "Screenshot saved"}
+    if s(r"\b(?:next|new|another|change(?: the)?|random|neues|anderes) (?:wallpaper|background|hintergrund(?:bild)?)\b"):
+        return {"do": "wallpaper", "say": "New wallpaper"}
+    if s(r"\b(?:how(?:s| is) (?:the |my )?(?:trading )?bot(?: doing)?|trading status|how much (?:money )?did (?:i|the bot) make|wie läuft (?:der|mein) bot)\b"):
+        return {"do": "bot", "say": ""}
+    # search
+    r = m(r"(?:search|look up|google|suche?)(?: youtube)? (?:for |nach )?(.+?) on youtube") or m(r"(?:search )?youtube (?:for |nach )?(.+)") \
+        or m(r"play (.+?) on youtube") or m(r"(?:suche?|such) (.+?) auf youtube")
+    if r:
+        return {"do": "url", "url": "https://www.youtube.com/results?search_query=" + _q(r.group(1)), "say": f"Searching YouTube for {r.group(1)}"}
+    r = m(r"(?:search(?: the web| the internet| google)?|look up|google|suche?|such)(?: for| nach)? (.+?)(?: (?:online|im internet))?")
+    if r:
+        return {"do": "url", "url": "https://duckduckgo.com/?q=" + _q(r.group(1)), "say": f"Searching for {r.group(1)}"}
+    # panels
+    r = m(r"(?:open|show|show me|launch|öffne|zeig(?:e)?(?: mir)?|mach) (?:the |my |die |den |meine |das )?(.+?)(?: panel| window| auf)?")
+    if r and r.group(1) in PANELS:
+        return {"do": "panel", "name": PANELS[r.group(1)], "say": "Opening " + r.group(1)}
+    # games
+    r = m(r"(?:play|launch|start|spiele?|starte) (?:the game |game |das spiel )?(.+)")
+    if r and r.group(1) not in ("music", "musik"):
+        g = find_game(r.group(1))
+        if g:
+            return {"do": "game", "key": g[0], "say": "Starting " + g[1]}
+        a = find_app(r.group(1))
+        if a and t.startswith(("play", "spiel")):
+            return {"do": "app", "id": a[1], "say": "Starting " + a[0]}
+    # apps and websites
+    r = m(r"(?:open|launch|start|run|go to|öffne|starte|mach) (?:the |my |die |den |das )?(.+?)(?: auf)?")
+    if r:
+        q = r.group(1)
+        site = q.replace(" dot com", ".com").replace(" ", "")
+        a = find_app(q)
+        if a:
+            return {"do": "app", "id": a[1], "say": "Opening " + a[0]}
+        if q in SITES or site.split(".")[0] in SITES:
+            key = q if q in SITES else site.split(".")[0]
+            return {"do": "url", "url": SITES[key], "say": "Opening " + key}
+        if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,}", site):
+            return {"do": "url", "url": "https://" + site, "say": "Opening " + site}
+        return {"do": "unknown", "say": f"I couldn't find an app called {q}"}
+    return {"do": "unknown", "say": f"Sorry, I don't know how to do “{text.strip()}”"}
+
+
+def _q(s):
+    import urllib.parse
+    return urllib.parse.quote_plus(s)
+
+
+# ── actions ──────────────────────────────────────────────────────────────
+
+def sh(cmd, **kw):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 5), **kw)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def detach(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def notify(title, body="", icon="audio-input-microphone"):
+    detach(["notify-send", "-a", "Voice", "-i", icon, title, body])
+
+
+def speak(text, lang):
+    if not text or not shutil.which("espeak-ng"):
+        return
+    detach(["espeak-ng", "-v", "de" if lang == "de" else "en-us+f3", "-s", "165", text])
+
+
+def dispatch(lua):
+    sh(["hyprctl", "dispatch", lua])
+
+
+def execute(a, lang="en"):
+    """Run a parsed action → (ok, reply text, speak it?)."""
+    do = a["do"]
+    if do == "none":
+        return True, a["say"], False
+    if do == "unknown":
+        return False, a["say"], False
+    if do == "time":
+        now = time.strftime("%H:%M")
+        return True, ("Es ist " if lang == "de" else "It's ") + now, True
+    if do == "date":
+        if lang == "de":
+            days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+            return True, f"Heute ist {days[time.localtime().tm_wday]}, der {time.strftime('%-d.%-m.')}", True
+        return True, time.strftime("Today is %A, %B %-d"), True
+    if do == "volume":
+        sh(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{a['to'] / 100:.2f}"])
+        return True, a["say"], False
+    if do == "volstep":
+        sh(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{abs(a['by'])}%{'+' if a['by'] > 0 else '-'}"])
+        return True, a["say"], False
+    if do == "mute":
+        sh(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0" if a["say"] == "Unmuted" else "1"])
+        return True, a["say"], False
+    if do == "media":
+        r = sh(["playerctl", a["cmd"]])
+        if r is None or r.returncode != 0:
+            return False, "Nothing is playing", False
+        return True, a["say"], False
+    if do == "nowplaying":
+        r = sh(["playerctl", "metadata", "--format", "{{title}} by {{artist}}"])
+        if r is None or r.returncode != 0 or not r.stdout.strip():
+            return False, "Nothing is playing", True
+        return True, r.stdout.strip().removesuffix(" by"), True
+    if do == "workspace":
+        dispatch(f"hl.dsp.focus({{ workspace = {int(a['n'])} }})")
+        return True, a["say"], False
+    if do == "close":
+        dispatch("hl.dsp.window.close()")
+        return True, a["say"], False
+    if do == "lock":
+        sh(QS + ["lock", "lock"])
+        return True, a["say"], False
+    if do == "nightlight":
+        sh(QS + ["nightlight", "on" if a["on"] else "off"])
+        return True, a["say"], False
+    if do == "dnd":
+        sh(QS + ["notifs", "dnd"])
+        return True, a["say"], False
+    if do == "clearnotifs":
+        sh(QS + ["notifs", "clear"])
+        return True, a["say"], False
+    if do == "screenshot":
+        folder = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True).stdout.strip() or HOME + "/Pictures"
+        folder = os.path.join(folder, "Screenshots")
+        os.makedirs(folder, exist_ok=True)
+        mon = ""
+        r = sh(["hyprctl", "monitors", "-j"])
+        try:
+            mon = next(m["name"] for m in json.loads(r.stdout) if m.get("focused"))
+        except (AttributeError, ValueError, StopIteration):
+            pass
+        path = os.path.join(folder, time.strftime("screenshot-%Y-%m-%d-%H%M%S.png"))
+        r = sh(["grim"] + (["-o", mon] if mon else []) + [path])
+        if r is None or r.returncode != 0:
+            return False, "Screenshot failed", False
+        detach(["sh", "-c", f"wl-copy < '{path}'"])
+        notify("Screenshot saved", path.replace(HOME, "~"), "camera-photo")
+        return True, a["say"], False
+    if do == "wallpaper":
+        sh(QS + ["wallpaper", "next"])
+        return True, a["say"], False
+    if do == "bot":
+        r = sh(QS + ["trading", "status"])
+        try:
+            d = json.loads(r.stdout)
+        except (AttributeError, ValueError):
+            d = {}
+        if not d.get("ok"):
+            return False, "I can't reach the trading bot right now", True
+        pl = d["dayPl"]
+        word = "up" if pl > 0 else "down" if pl < 0 else "flat"
+        money = f"{abs(pl):,.0f} dollars"
+        return True, f"The bot is {word} today" + (f", {money}" if pl else "") + f". Equity is {d['equity']:,.0f} dollars.", True
+    if do == "panel":
+        sh(QS + ["panel", "open", a["name"]])
+        return True, a["say"], False
+    if do == "game":
+        sh(QS + ["games", "play", a["key"]])
+        return True, a["say"], False
+    if do == "app":
+        detach(["gtk-launch", a["id"]])
+        return True, a["say"], False
+    if do == "url":
+        detach(["xdg-open", a["url"]])
+        return True, a["say"], False
+    if do == "timer":
+        def ring(label=a["label"]):
+            notify("Timer done", label, "alarm-symbolic")
+            if os.path.exists(SOUND_DONE):
+                detach(["paplay", SOUND_DONE])
+            speak(("Der Timer ist fertig" if lang == "de" else "Your timer is done"), lang)
+        t = threading.Timer(a["seconds"], ring)
+        t.daemon = True
+        t.start()
+        return True, a["say"], False
+    return False, "?", False
+
+
+# ── the daemon ───────────────────────────────────────────────────────────
+
+class Daemon:
+    def __init__(self):
+        import numpy as np
+        self.np = np
+        self.cfg = settings()
+        self.status = {"state": "loading", "level": 0, "text": "", "reply": "", "ok": True, "wake": self.cfg["wake"], "time": time.time()}
+        self.lock = threading.Lock()
+        self.listen_now = threading.Event()
+        self.cancel = threading.Event()
+        self.proc = None
+        self.wake_rec = None
+        self.write()
+        from faster_whisper import WhisperModel
+        self.whisper = WhisperModel(self.cfg["model"], device="cpu", compute_type="int8",
+                                    download_root=os.path.join(DATA, "whisper"), cpu_threads=min(8, os.cpu_count() or 4))
+        self.set(state="idle")
+
+    # status for the shell (a small JSON file on tmpfs)
+    def write(self):
+        os.makedirs(RUN, exist_ok=True)
+        with open(STATUS + ".tmp", "w") as f:
+            json.dump(self.status, f)
+        os.replace(STATUS + ".tmp", STATUS)
+
+    def set(self, **kw):
+        with self.lock:
+            self.status.update(kw, time=time.time())
+            self.write()
+
+    # microphone: parecord at 16 kHz mono, only while needed
+    def mic_open(self):
+        if self.proc and self.proc.poll() is None:
+            return
+        self.proc = subprocess.Popen(["parecord", "--raw", "--format=s16le", f"--rate={RATE}", "--channels=1",
+                                      "--latency-msec=60", "--client-name=coil-voice"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+    def mic_close(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            self.proc = None
+
+    def read(self, ms=30):
+        n = RATE * ms // 1000 * 2
+        buf = b""
+        while len(buf) < n:
+            chunk = self.proc.stdout.read(n - len(buf))
+            if not chunk:
+                raise EOFError("microphone closed")
+            buf += chunk
+        return buf
+
+    def rms(self, b):
+        a = self.np.frombuffer(b, dtype=self.np.int16).astype(self.np.float32)
+        return float(self.np.sqrt(self.np.mean(a * a))) if len(a) else 0.0
+
+    def wake_model(self):
+        if self.wake_rec is None:
+            from vosk import KaldiRecognizer, Model, SetLogLevel
+            SetLogLevel(-1)
+            path = os.path.join(DATA, VOSK_MODELS.get(self.cfg["lang"], VOSK_MODELS["en"]))
+            if not os.path.isdir(path):
+                path = os.path.join(DATA, VOSK_MODELS["en"])
+            words = '["hey coil", "okay coil", "hey coal", "hey cole", "[unk]"]'
+            self.wake_rec = KaldiRecognizer(Model(path), RATE, words)
+        return self.wake_rec
+
+    def record_command(self, preroll=b""):
+        """Record until the speaker stops. → raw bytes, or b"" if nothing was said."""
+        frames, voiced, quiet, started = [preroll] if preroll else [], 0, 0, False
+        floor = []
+        t0 = time.time()
+        while True:
+            if self.cancel.is_set():
+                return b""
+            f = self.read(30)
+            frames.append(f)
+            level = self.rms(f)
+            if len(floor) < 10:
+                floor.append(level)
+            thr = max(450.0, (sorted(floor)[len(floor) // 2] if floor else 0) * 2.6)
+            if len(frames) % 4 == 0:
+                self.set(level=round(min(1.0, level / 6000), 3))
+            if level > thr:
+                voiced += 1
+                quiet = 0
+                if voiced >= 3:
+                    started = True
+            else:
+                voiced = 0
+                quiet += 1
+            el = time.time() - t0
+            if started and quiet * 30 >= 850:
+                break
+            if not started and el > 5:
+                return b""
+            if el > 12:
+                break
+        return b"".join(frames)
+
+    def transcribe(self, audio):
+        a = self.np.frombuffer(audio, dtype=self.np.int16).astype(self.np.float32) / 32768.0
+        names = ", ".join(n for n, _, _ in apps()[:60])
+        prompt = ("Hey coil. Open Firefox. Volume 40. Next song. Workspace 3. Open settings. Set a timer for 5 minutes. "
+                  "Search for Gentoo. What time is it? Close this window. Apps: " + names)
+        if self.cfg["lang"] == "de":
+            prompt = "Hey coil. Öffne Firefox. Lautstärke 40. Nächstes Lied. Arbeitsfläche 3. Timer für 5 Minuten. Wie spät ist es? " + names
+        segs, _ = self.whisper.transcribe(a, language=self.cfg["lang"], beam_size=3, initial_prompt=prompt,
+                                          condition_on_previous_text=False, without_timestamps=True, vad_filter=False)
+        return " ".join(s.text.strip() for s in segs).strip()
+
+    def handle(self, preroll=b""):
+        self.cancel.clear()
+        self.set(state="listening", text="", reply="", ok=True, level=0)
+        if os.path.exists(SOUND_START):
+            detach(["paplay", "--volume=26000", SOUND_START])
+        try:
+            audio = self.record_command(preroll)
+        except EOFError as e:
+            self.set(state="done", ok=False, reply=f"Microphone problem: {e}")
+            return
+        if self.cancel.is_set():
+            self.set(state="idle", text="", reply="")
+            return
+        if not audio:
+            self.set(state="done", ok=False, reply="I didn't hear anything")
+            return
+        self.set(state="thinking", level=0)
+        text = self.transcribe(audio)
+        # Whisper sometimes "hears" these in silence
+        if not text or re.fullmatch(r"(?i)\W*(?:thank you|thanks for watching|you|bye)\W*", text):
+            self.set(state="done", ok=False, text=text, reply="I didn't catch that")
+            return
+        action = parse(text, self.cfg["lang"])
+        ok, reply, say = execute(action, self.cfg["lang"])
+        self.set(state="done", ok=ok, text=text, reply=reply)
+        if say and self.cfg["speak"]:
+            speak(reply, self.cfg["lang"])
+
+    def serve(self):
+        os.makedirs(RUN, exist_ok=True)
+        try:
+            os.unlink(SOCK)
+        except FileNotFoundError:
+            pass
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(SOCK)
+        os.chmod(SOCK, 0o600)
+        srv.listen(4)
+        while True:
+            c, _ = srv.accept()
+            with c:
+                msg = c.recv(4096).decode(errors="replace").strip()
+                cmd, _, arg = msg.partition(" ")
+                reply = "ok"
+                if cmd == "listen":
+                    if self.status["state"] == "listening":
+                        self.cancel.set()           # pressing the key again stops
+                    else:
+                        self.listen_now.set()
+                elif cmd == "cancel":
+                    self.cancel.set()
+                elif cmd == "wake":
+                    on = {"on": True, "off": False}.get(arg, not self.cfg["wake"])
+                    self.cfg["wake"] = on
+                    s = settings()
+                    s["wake"] = on
+                    save_settings(s)
+                    self.set(wake=on)
+                elif cmd == "reload":
+                    self.cfg.update({k: v for k, v in settings().items() if k != "model"})
+                    self.wake_rec = None
+                    self.set(wake=self.cfg["wake"])
+                elif cmd == "status":
+                    reply = json.dumps(self.status)
+                elif cmd == "run" and arg:
+                    ok, reply, say = execute(parse(arg, self.cfg["lang"]), self.cfg["lang"])
+                    self.set(state="done", ok=ok, text=arg, reply=reply)
+                    if say and self.cfg["speak"]:
+                        speak(reply, self.cfg["lang"])
+                c.sendall(reply.encode())
+
+    def run(self):
+        threading.Thread(target=self.serve, daemon=True).start()
+        while True:
+            if self.cfg["wake"]:
+                self.wake_loop()
+            else:
+                self.mic_close()
+                self.listen_now.wait(1.0)
+                if self.listen_now.is_set() and not self.cfg["wake"]:
+                    self.listen_now.clear()
+                    try:
+                        self.mic_open()
+                        self.handle()
+                    finally:
+                        self.mic_close()
+
+    def wake_loop(self):
+        """Mic open: Vosk listens for "hey coil" (only those words), keeping a short buffer."""
+        rec = self.wake_model()
+        self.mic_open()
+        ring = []
+        try:
+            while self.cfg["wake"]:
+                if self.listen_now.is_set():
+                    self.listen_now.clear()
+                    self.handle()
+                    rec.Reset()
+                    continue
+                b = self.read(100)
+                ring = (ring + [b])[-6:]
+                hit = False
+                heard = json.loads(rec.Result()).get("text", "") if rec.AcceptWaveform(b) \
+                    else json.loads(rec.PartialResult()).get("partial", "")
+                hit = bool(re.search(r"\b(?:hey|okay|hallo) (?:coil|coal|cole)\b", heard))
+                if hit:
+                    rec.Reset()
+                    self.handle(preroll=b"".join(ring[-3:]))
+                    rec.Reset()
+        except EOFError:
+            time.sleep(2)
+        finally:
+            self.mic_close()
+
+
+# ── client / setup ───────────────────────────────────────────────────────
+
+def send(msg):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(3)
+        s.connect(SOCK)
+        s.sendall(msg.encode())
+        return s.recv(65536).decode()
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def setup():
+    import urllib.request
+    import zipfile
+    os.makedirs(DATA, exist_ok=True)
+    if not os.path.exists(VPY):
+        print("creating", VENV)
+        subprocess.run([sys.executable, "-m", "venv", VENV], check=True)
+    print("installing vosk + faster-whisper (about 450 MB)…")
+    subprocess.run([VPY, "-m", "pip", "install", "-q", "--disable-pip-version-check", "vosk", "faster-whisper"], check=True)
+    lang = settings()["lang"]
+    for code in sorted({"en", lang}):
+        name = VOSK_MODELS.get(code)
+        dest = os.path.join(DATA, name)
+        if name and not os.path.isdir(dest):
+            url = f"https://alphacephei.com/vosk/models/{name}.zip"
+            print("downloading", url)
+            z = dest + ".zip"
+            urllib.request.urlretrieve(url, z)
+            with zipfile.ZipFile(z) as f:
+                f.extractall(DATA)
+            os.remove(z)
+    print("downloading the Whisper model…")
+    m = settings()["model"]
+    subprocess.run([VPY, "-c", "import sys; from faster_whisper import WhisperModel; "
+                    f"WhisperModel({m!r}, device='cpu', compute_type='int8', download_root=sys.argv[1])",
+                    os.path.join(DATA, "whisper")], check=True)
+    print("done — start it with: rc-service --user coil-voice start")
+
+
+def main():
+    a = sys.argv[1:]
+    cmd = a[0] if a else "help"
+    if cmd == "daemon":
+        # the daemon needs the venv's packages
+        if os.path.realpath(sys.prefix) != os.path.realpath(VENV) and os.path.exists(VPY):
+            os.execv(VPY, [VPY, os.path.abspath(__file__)] + a)
+        if not os.path.exists(VPY):
+            sys.exit("coil-voice: run `coil-voice setup` first")
+        Daemon().run()
+    elif cmd == "setup":
+        setup()
+    elif cmd in ("listen", "cancel"):
+        if send(cmd) is None:
+            notify("Voice control is off", "Start it with: rc-service --user coil-voice start")
+            sys.exit(1)
+    elif cmd == "wake":
+        r = send("wake " + (a[1] if len(a) > 1 else "toggle"))
+        if r is None:
+            s = settings()
+            s["wake"] = {"on": True, "off": False}.get(a[1] if len(a) > 1 else "", not s["wake"])
+            save_settings(s)
+    elif cmd == "reload":
+        send("reload")
+    elif cmd == "status":
+        print(send("status") or json.dumps({"state": "off"}))
+    elif cmd == "parse" and len(a) > 1:
+        text = " ".join(a[1:])
+        print(json.dumps({"heard": text, "normalized": normalize(text), **parse(text, settings()["lang"])}, ensure_ascii=False))
+    elif cmd == "run" and len(a) > 1:
+        r = send("run " + " ".join(a[1:]))      # in the daemon, so timers outlive this command
+        if r is not None:
+            print(r)
+            return
+        lang = settings()["lang"]
+        ok, reply, say = execute(parse(" ".join(a[1:]), lang), lang)
+        print(reply)
+        if say and settings()["speak"]:
+            speak(reply, lang)
+        sys.exit(0 if ok else 1)
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if cmd in ("help", "-h", "--help") else 2)
+
+
+if __name__ == "__main__":
+    main()
