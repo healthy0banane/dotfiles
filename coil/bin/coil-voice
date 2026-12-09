@@ -97,13 +97,15 @@ SITES = {
 FILLER = r"^(?:(?:hey|hi|ok|okay|hallo)\s+(?:coil|coal|cole|koil|call|kohl)\b[\s,]*)?(?:(?:please|bitte|can you|could you|would you|kannst du|can u)\s+)*"
 
 
-def normalize(text):
+def normalize(text, numbers=True):
     t = text.lower().strip()
     t = re.sub(r"[“”\"'`´’]", "", t)
     t = re.sub(r"[.,!?;:]+", " ", t)
     t = re.sub(r"([a-zäöüß])(\d)", r"\1 \2", t)          # "workspace3" → "workspace 3"
     t = re.sub(FILLER, "", t.strip())
     t = re.sub(r"\s+(?:please|bitte)$", "", t)
+    if not numbers:
+        return re.sub(r"\s+", " ", t).strip()
     # number words → digits; "twenty five" → 25
     t = re.sub(r"\ba hundred\b", "100", t)
     words = "|".join(sorted(map(re.escape, (k for k in NUMBERS if " " not in k)), key=len, reverse=True))
@@ -205,6 +207,13 @@ def parse(text, lang="en"):
 
     if m(r"(?:cancel|never ?mind|nothing|stop listening|forget it|abbrechen|vergiss es|nichts)"):
         return {"do": "none", "say": "OK"}
+    c = claude_command(normalize(text, numbers=False))
+    if c:
+        if c.get("task"):
+            # Claude gets your sentence as you said it (minus "hey coil")
+            spoken = re.sub(r"(?i)^\W*(?:hey|hi|ok|okay|hallo)\s+(?:coil|coal|cole|koil)\b\W*", "", text.strip())
+            c["task"] = spoken[0].upper() + spoken[1:] if spoken else c["task"]
+        return c
     # timers
     r = s(r"(?:timer|wecker|remind me)\D*?(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|sekunde|minute|stunde)")
     if r:
@@ -297,6 +306,95 @@ def parse(text, lang="en"):
             return {"do": "url", "url": "https://" + site, "say": "Opening " + site}
         return {"do": "unknown", "say": f"I couldn't find an app called {q}"}
     return {"do": "unknown", "say": f"Sorry, I don't know how to do “{text.strip()}”"}
+
+
+CLAUDE = r"(?:claude|claud|cloud|clod|klaud|claudia|clyde)(?: code)?"
+BUILD = r"(?:code|build|make|create|write|program|programme|develop|set up)"
+
+
+def slugify(thing):
+    thing = re.sub(r"^(?:me |mir )?(?:a |an |the |my |some |ein |eine |einen |mein |meine )", "", thing.strip())
+    thing = re.sub(r"\b(?:for|please|bitte|with|that|which|using|in|on|mit|für|das|die|der)\b.*$", "", thing).strip() or thing
+    slug = re.sub(r"[^a-z0-9äöüß]+", "-", thing.lower()).strip("-")
+    slug = slug.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    return "-".join(slug.split("-")[:4]) or "project"
+
+
+def claude_command(t):
+    """Voice → Claude Code. Opens a visible terminal; never runs anything silently."""
+    if re.fullmatch(rf"(?:(?:ask|tell|let) {CLAUDE} (?:to )?(?:continue|keep going|carry on)|continue (?:with )?{CLAUDE}|{CLAUDE} (?:continue|weiter)|(?:sag|lass) {CLAUDE} weitermachen)", t):
+        return {"do": "claude", "mode": "continue", "say": "Continuing the last Claude Code session"}
+    r = re.fullmatch(rf"(?:let|have|get|ask|tell|use) {CLAUDE} (?:to )?(?:{BUILD}) (?:me )?(.+)", t) \
+        or re.fullmatch(rf"{CLAUDE},? (?:{BUILD}) (?:me )?(.+)", t)
+    if r:
+        thing = r.group(1)
+        return {"do": "claude", "mode": "new", "task": re.search(BUILD, t).group(0) + " me " + thing,
+                "slug": slugify(thing), "say": f"Starting Claude Code: {thing}"}
+    r = re.fullmatch(rf"lass {CLAUDE} (?:mir )?(.+?) (?:programmieren|bauen|machen|coden|schreiben|erstellen)", t)
+    if r:
+        thing = r.group(1)
+        return {"do": "claude", "mode": "new", "task": f"Programmiere mir {thing}", "slug": slugify(thing),
+                "say": f"Starte Claude Code: {thing}"}
+    r = re.fullmatch(rf"(?:ask|tell|let|have) {CLAUDE} (?:to )?(.+)", t) or re.fullmatch(rf"(?:frag|sag) {CLAUDE},? (.+)", t)
+    if r:
+        return {"do": "claude", "mode": "ask", "task": r.group(1), "say": "Asking Claude Code"}
+    return None
+
+
+def claude_bin():
+    for p in (HOME + "/.local/bin/claude", HOME + "/.claude/local/claude", shutil.which("claude") or ""):
+        if p and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def projects_dir():
+    for d in ("Projects", "projects", "code", "Code"):
+        if os.path.isdir(os.path.join(HOME, d)):
+            return os.path.join(HOME, d)
+    return os.path.join(HOME, "Projects")
+
+
+def start_claude(a):
+    exe = claude_bin()
+    if not exe:
+        return False, "Claude Code isn't installed"
+    term = next((t for t in ("kitty", "foot", "alacritty", "wezterm") if shutil.which(t)), None)
+    if not term:
+        return False, "No terminal found"
+    s = settings()
+    if a["mode"] == "continue":
+        where = s.get("claude_dir") or HOME
+        args = [exe, "--continue"]
+        title = "Claude Code"
+    else:
+        if a["mode"] == "new":
+            base = projects_dir()
+            where = os.path.join(base, a["slug"])
+            n = 2
+            while os.path.exists(where) and os.listdir(where):
+                where = os.path.join(base, f"{a['slug']}-{n}")
+                n += 1
+            os.makedirs(where, exist_ok=True)
+        else:
+            where = HOME
+        prompt = ("(Sent from voice control: this is speech-to-text, so a word may be misheard. "
+                  "If something is unclear, ask me.)\n\n" + a["task"])
+        args = [exe, prompt]
+        title = "Claude Code · " + os.path.basename(where)
+    s["claude_dir"] = where
+    save_settings(s)
+    if term == "kitty":
+        cmd = ["kitty", "--directory", where, "--title", title] + args
+    elif term == "foot":
+        cmd = ["foot", "--working-directory", where, "--title", title] + args
+    else:
+        cmd = [term, "-e"] + args
+    try:
+        subprocess.Popen(cmd, cwd=where, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        return False, f"Couldn't open a terminal: {e}"
+    return True, a["say"] + ("" if a["mode"] != "new" else " in " + where.replace(HOME, "~"))
 
 
 def _q(s):
@@ -430,6 +528,9 @@ def execute(a, lang="en"):
     if do == "url":
         detach(["xdg-open", a["url"]])
         return True, a["say"], False
+    if do == "claude":
+        ok, reply = start_claude(a)
+        return ok, reply, False
     if do == "timer":
         def ring(label=a["label"]):
             notify("Timer done", label, "alarm-symbolic")
@@ -553,6 +654,7 @@ class Daemon:
         a = self.np.frombuffer(audio, dtype=self.np.int16).astype(self.np.float32) / 32768.0
         names = ", ".join(n for n, _, _ in apps()[:60])
         prompt = ("Hey coil. Open Firefox. Volume 40. Next song. Workspace 3. Open settings. Set a timer for 5 minutes. "
+                  "Let Claude Code code me an anime app. Ask Claude to continue. "
                   "Search for Gentoo. What time is it? Close this window. Apps: " + names)
         if self.cfg["lang"] == "de":
             prompt = "Hey coil. Öffne Firefox. Lautstärke 40. Nächstes Lied. Arbeitsfläche 3. Timer für 5 Minuten. Wie spät ist es? " + names
@@ -583,10 +685,33 @@ class Daemon:
             self.set(state="done", ok=False, text=text, reply="I didn't catch that")
             return
         action = parse(text, self.cfg["lang"])
+        if action["do"] == "claude" and not self.confirm(text, action):
+            self.set(state="done", ok=True, text=text, reply="Cancelled")
+            return
         ok, reply, say = execute(action, self.cfg["lang"])
         self.set(state="done", ok=ok, text=text, reply=reply)
         if say and self.cfg["speak"]:
             speak(reply, self.cfg["lang"])
+
+    def confirm(self, text, action):
+        """Show what will be sent to Claude for a moment; saying "cancel"/"no"/"stop" (or SUPER+Y) stops it."""
+        self.cancel.clear()
+        self.set(state="confirm", text=text, reply=action["say"], ok=True, level=0)
+        frames, voiced, t0 = [], 0, time.time()
+        try:
+            while time.time() - t0 < 2.6:
+                if self.cancel.is_set():
+                    return False
+                f = self.read(30)
+                frames.append(f)
+                voiced = voiced + 1 if self.rms(f) > 900 else 0
+                if voiced >= 4:                       # someone is talking: hear them out
+                    more = self.record_command(b"".join(frames))
+                    said = normalize(self.transcribe(more)) if more else ""
+                    return not re.search(r"\b(?:cancel|stop|no|nope|wait|abbrechen|stopp|nein|warte)\b", said)
+        except EOFError:
+            pass
+        return not self.cancel.is_set()
 
     def serve(self):
         os.makedirs(RUN, exist_ok=True)
@@ -605,7 +730,7 @@ class Daemon:
                 cmd, _, arg = msg.partition(" ")
                 reply = "ok"
                 if cmd == "listen":
-                    if self.status["state"] == "listening":
+                    if self.status["state"] in ("listening", "confirm"):
                         self.cancel.set()           # pressing the key again stops
                     else:
                         self.listen_now.set()

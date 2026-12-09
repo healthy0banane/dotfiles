@@ -10,7 +10,8 @@ import qs.components
 PanelWindow {
     id: root
 
-    readonly property bool active: Voice.state === "listening" || Voice.state === "thinking" || (Voice.state === "done" && Voice.recent)
+    readonly property bool active: Voice.state === "listening" || Voice.state === "thinking" || Voice.state === "confirm"
+                                   || (Voice.state === "done" && Voice.recent)
     screen: Hypr.focusedScreen
     visible: active || fade.running
     color: "transparent"
@@ -35,6 +36,24 @@ PanelWindow {
         Behavior on opacity { NumberAnimation { id: fade; duration: Theme.anim } }
         Behavior on scale { NumberAnimation { duration: Theme.anim; easing.type: Easing.OutBack } }
 
+        Rectangle {
+            id: countdown
+            visible: Voice.state === "confirm"
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 6
+            x: parent.radius
+            height: 3
+            radius: 2
+            color: Theme.accent
+            property real full: parent.width - parent.radius * 2
+            width: full
+            NumberAnimation on width {
+                id: shrink
+                running: false
+                from: countdown.full; to: 0; duration: 2600
+            }
+            onVisibleChanged: if (visible) shrink.restart()
+        }
         RowLayout {
             id: row
             anchors.centerIn: parent
@@ -59,7 +78,8 @@ PanelWindow {
                     color: Voice.state === "done" ? (Voice.ok ? Theme.ok : Theme.danger) : Theme.accent
                     Txt {
                         anchors.centerIn: parent
-                        text: Voice.state === "done" ? (Voice.ok ? "✓" : "✕") : Voice.state === "thinking" ? "…" : "●"
+                        text: Voice.state === "done" ? (Voice.ok ? "✓" : "✕") : Voice.state === "thinking" ? "…"
+                            : Voice.state === "confirm" ? "✳" : "●"
                         color: Theme.base
                         font.pixelSize: 12
                         font.bold: true
@@ -84,6 +104,7 @@ PanelWindow {
                 Txt {
                     visible: text !== ""
                     text: Voice.state === "listening" ? (Voice.wake ? "say a command" : "say a command · SUPER+Y again to stop")
+                        : Voice.state === "confirm" ? "“" + Voice.heard + "”  ·  say “cancel” to stop"
                         : Voice.state === "done" && Voice.heard ? "“" + Voice.heard + "”" : ""
                     font.pixelSize: 11
                     color: Theme.subtext

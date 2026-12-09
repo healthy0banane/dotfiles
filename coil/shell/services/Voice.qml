@@ -11,7 +11,7 @@ Singleton {
     readonly property string tool: Quickshell.shellDir + "/../bin/coil-voice"
     property var data: ({})
     readonly property bool running: !!data.state && data.state !== "off"
-    readonly property string state: data.state || "off"        // loading | idle | listening | thinking | done
+    readonly property string state: data.state || "off"        // loading | idle | listening | thinking | confirm | done
     readonly property real level: data.level || 0
     readonly property string heard: data.text || ""
     readonly property string reply: data.reply || ""
