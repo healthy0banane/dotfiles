@@ -39,6 +39,9 @@ ShellRoot {
     ChatPanel {}
     UsagePanel {}
     DealsPanel {}
+    ScreenToolPanel {}
+    GameOverlay {}
+    RadarPanel {}
     Peek {}
     ClipboardPanel {}
     Pet {}

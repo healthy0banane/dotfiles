@@ -14,6 +14,36 @@ Singleton {
     property var history: []
     property var reminders: []
     property var routines: []
+    // quick notes ("note: buy headphones"): a Markdown checklist, ~/Notes/Quick notes.md
+    readonly property string notesPath: Quickshell.env("HOME") + "/Notes/Quick notes.md"
+    property var notes: []              // [{ line, text, done }]
+    function setNote(n, done) {
+        const lines = notesFile.text().split("\n");
+        lines[n.line] = lines[n.line].replace(/^- \[[ x]\] /, done ? "- [x] " : "- [ ] ");
+        notesFile.setText(lines.join("\n"));
+    }
+    function deleteNote(n) {
+        const lines = notesFile.text().split("\n");
+        lines.splice(n.line, 1);
+        notesFile.setText(lines.join("\n"));
+    }
+    function addNote(t) { if (t.trim()) Quickshell.execDetached([tool, "run", "note: " + t.trim()]); }
+    FileView {
+        id: notesFile
+        path: root.notesPath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const out = [];
+            text().split("\n").forEach((l, i) => {
+                const m = l.match(/^- \[([ x])\] (.*?)(?:\s*<!--.*-->)?$/);
+                if (m) out.push({ line: i, text: m[2], done: m[1] === "x" });
+            });
+            root.notes = out;
+        }
+        onLoadFailed: root.notes = []
+    }
     property var layouts: ({})          // name → { workspace, windows: [{class, …}] }
     readonly property string layoutTool: Quickshell.shellDir + "/../bin/coil-layout"
     function applyLayout(name) { Panels.close(); Quickshell.execDetached([layoutTool, "apply", name]); }

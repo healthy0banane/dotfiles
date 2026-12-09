@@ -2,6 +2,7 @@
 """coil-briefing — data for coil's daily briefing (SUPER+U, "hey coil, good morning").
 
   coil-briefing            weather, school plan, homework and disk space as JSON
+  coil-briefing rain        rain in the next 3 hours (15-minute steps) + coordinates, for the radar
   coil-briefing city NAME  set the weather city (default: from the time zone)
 
 Weather comes from Open-Meteo (no account; only the city's coordinates are sent)
@@ -106,6 +107,30 @@ def weather(city):
     return data
 
 
+def rain(city):
+    """Rain in the next 3 hours (15-minute steps) + where, for the radar → dict."""
+    g = fetch("https://geocoding-api.open-meteo.com/v1/search?" + urllib.parse.urlencode({"name": city, "count": 1}))
+    place = (g.get("results") or [None])[0]
+    if not place:
+        return {"error": f"unknown city: {city}"}
+    f = fetch("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+        "latitude": place["latitude"], "longitude": place["longitude"], "timezone": "auto",
+        "minutely_15": "precipitation,snowfall", "forecast_minutely_15": 16, "past_minutely_15": 1}))
+    m = f["minutely_15"]
+    steps = [{"t": t[-5:], "mm": round(p or 0, 2), "snow": (s or 0) > 0}
+             for t, p, s in zip(m["time"], m["precipitation"], m.get("snowfall") or [0] * len(m["time"]))]
+    now_wet = steps[0]["mm"] >= 0.1 or (len(steps) > 1 and steps[1]["mm"] >= 0.1)
+    starts = stops = None
+    for i, st in enumerate(steps[1:], 1):
+        wet = st["mm"] >= 0.1
+        if not now_wet and wet and starts is None:
+            starts = (i - 1) * 15
+        if now_wet and not wet and stops is None:
+            stops = (i - 1) * 15
+    return {"city": place["name"], "lat": place["latitude"], "lon": place["longitude"], "raining": now_wet,
+            "startsIn": starts, "stopsIn": stops, "snow": any(st["snow"] for st in steps), "steps": steps[1:]}
+
+
 def clean_md(s):
     s = re.sub(r"\[\[([^\]|]+)\|([^\]]+)\]\]", r"\2", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", r"\1", s)
@@ -173,6 +198,12 @@ def main():
         except OSError:
             pass
         print("weather city:", s["city"])
+        return
+    if a and a[0] == "rain":
+        try:
+            print(json.dumps(rain(s["city"])))
+        except (OSError, ValueError) as e:
+            print(json.dumps({"error": str(e)}))
         return
     if a and a[0] in ("-h", "--help", "help"):
         print(__doc__.strip())

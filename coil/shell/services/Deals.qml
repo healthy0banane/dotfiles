@@ -16,6 +16,49 @@ Singleton {
     property bool loading: false
     readonly property var lows: deals.filter(d => d.lowest && !d.owned)
 
+    // free games (Epic + giveaways) and patch notes of the games you play (bin/coil-gamenews)
+    readonly property string news: Quickshell.shellDir + "/../bin/coil-gamenews"
+    property var free: []
+    property var patches: []
+    property string tab: "deals"                 // deals | free | patches
+    readonly property var freeNow: free.filter(f => f.when === "now")
+    function refreshNews(fresh) {
+        if (!freeProc.running) { freeProc.command = [news, "free"].concat(fresh ? ["--fresh"] : []); freeProc.running = true; }
+        if (!patchProc.running) { patchProc.command = [news, "patches"].concat(fresh ? ["--fresh"] : []); patchProc.running = true; }
+    }
+    function openUrl(u) { Panels.close(); Quickshell.execDetached(["xdg-open", u]); }
+    Process {
+        id: freeProc
+        stdout: StdioCollector { onStreamFinished: { try { root.free = JSON.parse(text).items || []; root.announceNews(); } catch (e) {} } }
+    }
+    Process {
+        id: patchProc
+        stdout: StdioCollector { onStreamFinished: { try { root.patches = JSON.parse(text).items || []; root.announceNews(); } catch (e) {} } }
+    }
+    Timer { interval: 3 * 3600 * 1000 + 30000; running: true; repeat: true; onTriggered: root.refreshNews(false) }
+    Timer { interval: 120000; running: true; onTriggered: root.refreshNews(false) }
+    function announceNews() {
+        const known = seen.news || [];
+        // the first time each kind is seen, just remember what's there (no notification flood)
+        const firstFree = !known.some(k => k.startsWith("free:")), firstPatch = !known.some(k => k.startsWith("patch:"));
+        let newFree = freeNow.filter(f => !known.includes("free:" + f.title));
+        const week = Date.now() / 1000 - 7 * 86400;
+        let newPatch = patches.filter(p => p.date > week && !known.includes("patch:" + p.id));
+        if (firstPatch && patches.length) newPatch = patches;
+        if (!newFree.length && !newPatch.length) return;
+        seen.news = known.concat(newFree.map(f => "free:" + f.title), newPatch.map(p => "patch:" + p.id)).slice(-400);
+        seenFile.writeAdapter();
+        if (firstFree) newFree = [];
+        if (firstPatch) newPatch = [];
+        if (newFree.length)
+            Quickshell.execDetached(["notify-send", "-a", "Free games", "-i", "applications-games",
+                newFree.length === 1 ? "Free to keep: " + newFree[0].title : newFree.length + " games free to keep",
+                newFree.map(f => f.title + " (" + f.store + ")").join(", ") + "\nSUPER+SHIFT+G"]);
+        for (const p of newPatch.slice(0, 3))
+            Quickshell.execDetached(["notify-send", "-a", p.game, "-i", "software-update-available",
+                p.game + ": " + p.title, p.headline || ""]);
+    }
+
     function refresh(fresh) {
         if (proc.running) return;
         loading = true;
@@ -54,7 +97,7 @@ Singleton {
         blockLoading: true
         printErrors: false
         onLoadFailed: (err) => { if (err === FileViewError.FileNotFound) writeAdapter(); }
-        JsonAdapter { id: seen; property var ids: [] }
+        JsonAdapter { id: seen; property var ids: []; property var news: [] }
     }
     function announce() {
         const known = seen.ids || [];
@@ -72,7 +115,22 @@ Singleton {
 
     IpcHandler {
         target: "deals"
-        function refresh(): void { root.refresh(true); }
+        function refresh(): void { root.refresh(true); root.refreshNews(true); }
+        function open(tab: string): void { root.tab = tab || "deals"; Panels.show("deals"); }
+        function freeSummary(): string {
+            const f = root.freeNow;
+            const soon = root.free.filter(x => x.when === "soon");
+            if (!f.length) return "No games are free right now." + (soon.length ? " Coming on Epic: " + soon.map(x => x.title).join(", ") + "." : "");
+            return "Free to keep right now: " + f.map(x => x.title + " on " + x.store).join(", ") + "." +
+                   (soon.length ? " Next on Epic: " + soon.map(x => x.title).join(", ") + "." : "");
+        }
+        function patchSummary(game: string): string {
+            const g = game.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const p = root.patches.filter(x => !g || x.game.toLowerCase().replace(/[^a-z0-9]/g, "").includes(g) || g.includes(x.game.toLowerCase().replace(/[^a-z0-9]/g, "")));
+            if (!p.length) return game ? "I have no recent patch notes for " + game : "No new patch notes for your games";
+            const x = p[0];
+            return x.game + ", " + x.title + ": " + x.headline + ". " + x.points.slice(0, 3).join(". ") + ".";
+        }
         // for the voice assistant: a short sentence about the best few
         function summary(): string {
             const d = root.deals.filter(x => !x.owned);

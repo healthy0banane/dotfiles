@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""coil-stats — CPU / GPU / RAM numbers for the game overlay.
+
+usage: coil-stats [--watch SECONDS]
+
+One JSON line per reading: {"cpu", "cpuTemp", "cpuMhz", "ram", "ramUsed", "ramTotal",
+"gpu", "gpuTemp", "gpuHot", "gpuMem", "vram", "vramTotal", "gpuWatts", "fan"}
+(percentages 0-100, temperatures °C, memory in bytes). The GPU is the one with the
+most video memory (the graphics card, not the one built into the CPU).
+"""
+import glob
+import json
+import os
+import sys
+import time
+
+
+def read(p, conv=int, default=None):
+    try:
+        with open(p) as f:
+            return conv(f.read().strip())
+    except (OSError, ValueError):
+        return default
+
+
+def find_gpu():
+    best = None
+    for card in glob.glob("/sys/class/drm/card[0-9]"):
+        dev = os.path.join(card, "device")
+        total = read(os.path.join(dev, "mem_info_vram_total"), int, 0)
+        if total and (not best or total > best[1]):
+            best = (dev, total)
+    if not best:
+        return None, None
+    dev = os.path.realpath(best[0])
+    hw = next((h for h in glob.glob("/sys/class/hwmon/hwmon*") if os.path.realpath(os.path.join(h, "device")) == dev), None)
+    return best[0], hw
+
+
+def find_hwmon(name):
+    return next((h for h in glob.glob("/sys/class/hwmon/hwmon*") if read(os.path.join(h, "name"), str) == name), None)
+
+
+def cpu_times():
+    with open("/proc/stat") as f:
+        v = list(map(int, f.readline().split()[1:]))
+    idle = v[3] + v[4]
+    return sum(v), idle
+
+
+def mhz():
+    vals = [read(p, int, 0) for p in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq")]
+    vals = [v for v in vals if v]
+    return round(max(vals) / 1000) if vals else 0
+
+
+def meminfo():
+    m = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":")
+            m[k] = int(v.split()[0]) * 1024
+    return m["MemTotal"], m["MemTotal"] - m["MemAvailable"]
+
+
+def main():
+    every = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[1] == "--watch" else 0
+    gdev, ghw = find_gpu()
+    k10 = find_hwmon("k10temp") or find_hwmon("coretemp")
+    prev = cpu_times()
+    time.sleep(0.25 if not every else 0)
+    while True:
+        if every:
+            time.sleep(every)
+        cur = cpu_times()
+        dt, di = cur[0] - prev[0], cur[1] - prev[1]
+        prev = cur
+        total, used = meminfo()
+        out = {"cpu": round(100 * (1 - di / dt)) if dt else 0, "cpuMhz": mhz(),
+               "cpuTemp": round(read(os.path.join(k10, "temp1_input"), int, 0) / 1000) if k10 else None,
+               "ram": round(100 * used / total), "ramUsed": used, "ramTotal": total}
+        if gdev:
+            vt = read(os.path.join(gdev, "mem_info_vram_total"), int, 0)
+            vu = read(os.path.join(gdev, "mem_info_vram_used"), int, 0)
+            out.update(gpu=read(os.path.join(gdev, "gpu_busy_percent"), int, 0), vram=vu, vramTotal=vt,
+                       gpuMem=round(100 * vu / vt) if vt else 0)
+            if ghw:
+                t = lambda n: read(os.path.join(ghw, f"temp{n}_input"), int)
+                out["gpuTemp"] = round((t(1) or 0) / 1000)
+                out["gpuHot"] = round((t(2) or t(1) or 0) / 1000)           # junction (hotspot)
+                pw = read(os.path.join(ghw, "power1_average"), int) or read(os.path.join(ghw, "power1_input"), int)
+                out["gpuWatts"] = round(pw / 1e6) if pw else None
+                out["fan"] = read(os.path.join(ghw, "fan1_input"), int)
+        print(json.dumps(out), flush=True)
+        if not every:
+            break
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass

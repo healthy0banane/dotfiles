@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""coil-gamenews — patch notes for the games you play, and games that are free to keep.
+
+usage:
+  coil-gamenews patches [--fresh]   JSON: updates of your recently played Steam games (last 30 days),
+                                    each summed up in a few points by Claude (cached per update)
+  coil-gamenews free [--fresh]      JSON: games free to keep right now (Epic, Steam, GOG, …) + Epic's next ones
+
+"Recently played" = played in the last 30 days (coil-games). Patch notes come from the
+game's official Steam announcements; summaries are made once per update and kept in
+~/.cache/coil/patchnotes.json. Free games: Epic's own store data + CheapShark giveaways.
+Both are cached for 3 hours unless --fresh.
+"""
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+UA = "coil-gamenews (Quickshell desktop shell)"
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "coil")
+HERE = os.path.dirname(os.path.realpath(__file__))
+PATCH_WORDS = re.compile(r"\b(update|patch|hotfix|hot fix|season|version|changelog|release notes|balance)\b|\b\d+\.\d+(\.\d+)?\b", re.I)
+STORES = {"1": "Steam", "7": "GOG", "25": "Epic", "8": "Origin", "11": "Humble", "13": "Ubisoft"}
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return json.load(r)
+
+
+def cached(name, fresh, build, max_age=3 * 3600):
+    path = os.path.join(CACHE, name)
+    if not fresh:
+        try:
+            if time.time() - os.path.getmtime(path) < max_age:
+                with open(path) as f:
+                    return json.load(f)
+        except (OSError, ValueError):
+            pass
+    try:
+        data = build()
+    except Exception as e:
+        try:
+            with open(path) as f:
+                old = json.load(f)
+            old["error"] = str(e)
+            return old
+        except (OSError, ValueError):
+            return {"time": time.time(), "items": [], "error": str(e)}
+    os.makedirs(CACHE, exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(data, f)
+    os.replace(path + ".tmp", path)
+    return data
+
+
+# ── patch notes ──────────────────────────────────────────────────────────
+
+def recent_games():
+    r = subprocess.run([os.path.join(HERE, "coil-games"), "list"], capture_output=True, text=True, timeout=30)
+    games = json.loads(r.stdout or "[]")
+    month = time.time() - 30 * 86400
+    return [g for g in games if g.get("key", "").startswith("steam:") and ((g.get("last") or 0) > month or (g.get("recent") or 0) > 0)]
+
+
+def plain(bb):
+    """Steam announcements are BBCode-ish; make them readable text."""
+    t = re.sub(r"\{STEAM_CLAN_IMAGE\}\S*", "", bb)
+    t = re.sub(r"\[\*\]", "\n- ", t)
+    t = re.sub(r"\[/?(?:h\d|b|i|u|list|olist|p|url[^\]]*|img[^\]]*|quote[^\]]*|table|tr|td|th|code|strike|spoiler|hr|previewyoutube[^\]]*)\]", "\n", t)
+    t = re.sub(r"<[^>]+>", "\n", html.unescape(t))
+    return re.sub(r"\n\s*\n+", "\n", t).strip()
+
+
+def summarize(game, title, text):
+    exe = next((p for p in (os.path.expanduser("~/.local/bin/claude"), shutil.which("claude")) if p and os.access(p, os.X_OK)), None)
+    if not exe:
+        return None
+    system = ("You summarize a video game's patch notes for a player. Reply ONLY with JSON: "
+              '{"headline": "<the one change that matters most, max 12 words>", '
+              '"points": ["<3 to 6 short points: new content, big balance changes, important fixes; plain words, max 18 words each>"]}. '
+              "Skip small bug fixes unless that's all there is.")
+    r = subprocess.run([exe, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                        "--no-session-persistence", "--output-format", "json", "--system-prompt", system,
+                        f"Game: {game}\nTitle: {title}\n\n{text[:14000]}"], capture_output=True, text=True, timeout=120,
+                       cwd=CACHE)
+    try:
+        res = json.loads(r.stdout)["result"]
+        return json.loads(re.search(r"\{.*\}", res, re.S).group(0))
+    except Exception:
+        return None
+
+
+def build_patches():
+    os.makedirs(CACHE, exist_ok=True)
+    store = os.path.join(CACHE, "patchnotes.json")
+    try:
+        with open(store) as f:
+            done = json.load(f)
+    except (OSError, ValueError):
+        done = {}
+    items = []
+    month = time.time() - 30 * 86400
+    for g in recent_games():
+        appid = g["key"].split(":", 1)[1]
+        try:
+            news = get(f"https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={appid}&count=8&maxlength=0"
+                       "&feeds=steam_community_announcements")["appnews"].get("newsitems", [])
+        except Exception:
+            continue
+        for n in news:
+            if n["date"] < month or not PATCH_WORDS.search(n["title"]):
+                continue
+            gid = str(n["gid"])
+            if gid not in done:
+                s = summarize(g["name"], n["title"], plain(n["contents"]))
+                if s is None:
+                    continue                      # try again next time
+                done[gid] = s
+            items.append({"id": gid, "appid": appid, "game": g["name"], "title": n["title"], "date": n["date"],
+                          "url": n["url"], "headline": done[gid].get("headline", ""), "points": done[gid].get("points", [])})
+        time.sleep(0.3)
+    with open(store + ".tmp", "w") as f:
+        json.dump(done, f)
+    os.replace(store + ".tmp", store)
+    items.sort(key=lambda x: -x["date"])
+    return {"time": time.time(), "items": items}
+
+
+# ── free games ───────────────────────────────────────────────────────────
+
+def epic():
+    d = get("https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=AT&allowCountries=AT")
+    out = []
+    for e in d["data"]["Catalog"]["searchStore"]["elements"]:
+        p = e.get("promotions") or {}
+        slug = e.get("productSlug") or next((m.get("pageSlug") for m in (e.get("catalogNs") or {}).get("mappings") or [] if m.get("pageSlug")), "")
+        slug = (slug or "").replace("/home", "")
+        img = next((k["url"] for k in e.get("keyImages", []) if k.get("type") in ("OfferImageWide", "DieselStoreFrontWide")), "") or \
+            next((k["url"] for k in e.get("keyImages", [])), "")
+        if "mystery" in e["title"].lower() or not slug:
+            continue
+        for kind, key in (("now", "promotionalOffers"), ("soon", "upcomingPromotionalOffers")):
+            for block in p.get(key) or []:
+                for o in block.get("promotionalOffers") or []:
+                    if (o.get("discountSetting") or {}).get("discountPercentage") == 0:
+                        out.append({"title": e["title"], "store": "Epic", "when": kind, "from": o.get("startDate"),
+                                    "until": o.get("endDate"), "image": img,
+                                    "worth": e["price"]["totalPrice"]["originalPrice"] / 100,
+                                    "url": f"https://store.epicgames.com/p/{slug}"})
+    return out
+
+
+def giveaways():
+    out = []
+    for d in get("https://www.cheapshark.com/api/1.0/deals?upperPrice=0&pageSize=30"):
+        store = STORES.get(d["storeID"], "other store")
+        url = f"https://store.steampowered.com/app/{d['steamAppID']}/" if d["storeID"] == "1" and d.get("steamAppID") \
+            else f"https://www.cheapshark.com/redirect?dealID={d['dealID']}"
+        out.append({"title": d["title"], "store": store, "when": "now", "until": None, "image": d.get("thumb", ""),
+                    "worth": float(d.get("normalPrice") or 0), "url": url,
+                    "rating": int(d.get("steamRatingPercent") or 0), "reviews": int(d.get("steamRatingCount") or 0)})
+    return out
+
+
+def build_free():
+    items, seen = [], set()
+    for src in (epic, giveaways):
+        try:
+            for x in src():
+                k = (re.sub(r"\W+", "", x["title"].lower()), x["when"])
+                if k not in seen:
+                    seen.add(k)
+                    items.append(x)
+        except Exception:
+            pass
+    items.sort(key=lambda x: (x["when"] != "now", -x["worth"]))
+    return {"time": time.time(), "items": items}
+
+
+def main():
+    a = sys.argv[1:]
+    fresh = "--fresh" in a
+    if a[:1] == ["patches"]:
+        print(json.dumps(cached("patches.json", fresh, build_patches)))
+    elif a[:1] == ["free"]:
+        print(json.dumps(cached("freegames.json", fresh, build_free)))
+    else:
+        print(__doc__.strip())
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -214,6 +214,38 @@ Overlay {
                     }
 
                     Item { width: 1; height: 12 }
+                    Txt { text: "✎  notes"; color: Theme.subtext; font.bold: true; font.pixelSize: 12 }
+                    Repeater {
+                        model: Assistant.notes
+                        RowLayout {
+                            required property var modelData
+                            width: side.width
+                            spacing: 6
+                            Txt {
+                                text: modelData.done ? "☑" : "☐"; font.pixelSize: 14; color: modelData.done ? Theme.ok : Theme.subtext
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Assistant.setNote(modelData, !modelData.done) }
+                            }
+                            Txt { text: modelData.text; Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 12
+                                  font.strikeout: modelData.done; color: modelData.done ? Theme.muted : Theme.text }
+                            Btn { text: "✕"; tint: Theme.muted; onClicked: Assistant.deleteNote(modelData) }
+                        }
+                    }
+                    Rectangle {
+                        width: side.width; height: 30; radius: 15
+                        color: Theme.surface
+                        border.color: noteIn.activeFocus ? Theme.accent : Theme.border
+                        TextInput {
+                            id: noteIn
+                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Theme.text; font.family: Theme.font; font.pixelSize: 12; selectionColor: Theme.accent; clip: true
+                            Keys.onReturnPressed: { Assistant.addNote(text); text = ""; }
+                            Txt { visible: !noteIn.text; anchors.verticalCenter: parent.verticalCenter
+                                  text: "new note… or say “note: …”"; color: Theme.muted; font.pixelSize: 12 }
+                        }
+                    }
+
+                    Item { width: 1; height: 12 }
                     RowLayout {
                         width: side.width
                         Txt { text: "▶  routines"; color: Theme.subtext; font.bold: true; font.pixelSize: 12; Layout.fillWidth: true }

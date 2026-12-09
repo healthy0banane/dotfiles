@@ -46,6 +46,10 @@ SETTINGS = os.path.join(STATE_DIR, "voice.json")
 HISTORY = os.path.join(STATE_DIR, "voice-history.jsonl")
 REMINDERS = os.path.join(STATE_DIR, "reminders.json")
 ROUTINES = os.path.join(STATE_DIR, "routines.json")
+
+
+def notes_file():
+    return os.path.expanduser(settings().get("notes") or "~/Notes/Quick notes.md")
 RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/coil-{os.getuid()}", "coil")
 SOCK = os.path.join(RUN, "voice.sock")
 STATUS = os.path.join(RUN, "voice-state.json")
@@ -224,6 +228,13 @@ def parse(text, lang="en"):
     r = parse_reminder(t)
     if r:
         return r
+    w = re.fullmatch(r"(?:please )?(?:note|take a note|make a note|new note|add a note|write down|notiz|notier(?:e)?|schreib auf)(?: that| dass)?[:,]?\s+(.+)", t)
+    if w:
+        # keep what was said as it was said (capitals, punctuation), only without the command words
+        raw = re.sub(r"(?i)^\W*(?:hey coil\W+)?(?:please )?(?:note|take a note|make a note|new note|add a note|write down|notiz|notiere?|schreib auf)(?: that| dass)?[:,]?\s*", "", text.strip())
+        return {"do": "note", "text": (raw or w.group(1)).strip().rstrip("."), "say": "Noted"}
+    if s(r"\b(?:what are my notes|read (?:me )?my notes|my notes|meine notizen)\b"):
+        return {"do": "notes", "say": ""}
     if s(r"\b(?:what are my reminders|list (?:my )?reminders|my reminders|any reminders|welche erinnerungen|meine erinnerungen)\b"):
         return {"do": "reminders", "what": "list", "say": ""}
     if s(r"\b(?:cancel|delete|clear|remove) (?:all )?(?:my |the )?(?:reminders?|timers?)\b|erinnerungen löschen"):
@@ -308,6 +319,21 @@ def parse(text, lang="en"):
     if w:
         on = (w.group(1) or w.group(2)) in ("on", "an", "show", "zeig")
         return {"do": "lyrics", "on": on, "say": "Lyrics on" if on else "Lyrics off"}
+    if s(r"\b(?:translate (?:this|that|the screen|what(?:s| is) on (?:the|my) screen|something)|übersetz(?:e)? (?:das|den bildschirm))\b"):
+        return {"do": "screentool", "tool": "translate", "say": "Select what to translate"}
+    if s(r"\b(?:explain (?:this|that|what(?:s| is) on (?:the|my) screen)|what is this|whats this|was ist das|erklär(?:e)? (?:das|mir das))\b"):
+        return {"do": "screentool", "tool": "explain", "say": "Select what to explain"}
+    if s(r"\b(?:copy (?:the )?text(?: from (?:the )?screen)?|grab (?:the )?text|read (?:the )?text|text kopieren)\b"):
+        return {"do": "screentool", "tool": "grab", "say": "Select the text"}
+    if s(r"\b(?:pick a colou?r|colou?r picker|what colou?r is (?:this|that)|farbe (?:auswählen|wählen))\b"):
+        return {"do": "screentool", "tool": "color", "say": "Click a colour"}
+    if s(r"\b(?:(?:will|is) it (?:going to )?rain|when (?:does|will) (?:it|the rain) (?:start|stop)|rain radar|weather radar|regnet es|wird es regnen|regenradar)\b"):
+        return {"do": "radar", "say": ""}
+    if s(r"\b(?:free games?|any (?:games? )?free|what(?:s| is| are) free(?: to keep)?|gratis spiele|kostenlose spiele)\b"):
+        return {"do": "freegames", "say": ""}
+    w = re.search(r"\b(?:patch ?notes|what(?:s| is| has)? (?:changed|new) in|was ist neu in|update (?:for|of|in)) ?(?:for |in |of )?(.*)$", t)
+    if w:
+        return {"do": "patchnotes", "game": re.sub(r"^(?:the )?(?:latest |last |new )?(?:update|patch)(?: (?:for|of|in))?\s*", "", w.group(1)).strip(), "say": ""}
     if s(r"\b(?:steam (?:deals|sales?)|(?:any|good|what(?:s| is| are))? ?(?:game )?(?:deals|sales) (?:on steam|right now|today)|whats on sale|what is on sale|was ist im angebot|steam angebote)\b"):
         return {"do": "deals", "say": ""}
     if s(r"\b(?:screen ?time|how long (?:have i been|was i|did i (?:use|spend|sit))|how much time (?:did|have) i spen[dt]|bildschirmzeit|wie lange (?:war|bin) ich)\b"):
@@ -650,6 +676,8 @@ def capture_undo(a):
         lst.append({"do": "dnd", "say": ""})
     elif do == "reminder":
         lst.append({"do": "_unremind", "id": a.get("id")})
+    elif do == "note":
+        lst.append({"do": "_unnote", "text": a["text"]})
 
 
 def execute(a, lang="en"):
@@ -666,12 +694,40 @@ def execute(a, lang="en"):
     if do == "_wallprev":
         sh(QS + ["wallpaper", "prev"])
         return True, "", False
+    if do == "_unnote":
+        try:
+            lines = open(notes_file()).read().splitlines(True)
+            for i in range(len(lines) - 1, -1, -1):
+                if lines[i].startswith("- [ ] " + a["text"]):
+                    del lines[i]
+                    break
+            open(notes_file(), "w").write("".join(lines))
+        except OSError:
+            pass
+        return True, "", False
     if do == "_unremind":
         rs = [r for r in load_json(REMINDERS, []) if r.get("id") != a.get("id")]
         save_json(REMINDERS, rs)
         return True, "", False
     if do == "reminder":
         return add_reminder(a)
+    if do == "note":
+        path = notes_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        new = not os.path.exists(path)
+        with open(path, "a") as f:
+            if new:
+                f.write("# Quick notes\n\n")
+            f.write(f"- [ ] {a['text']} <!-- {time.strftime('%Y-%m-%d %H:%M')} -->\n")
+        return True, f"Noted: {a['text']}", False
+    if do == "notes":
+        try:
+            open_ = [re.sub(r"\s*<!--.*?-->", "", l[6:]).strip() for l in open(notes_file()) if l.startswith("- [ ] ")]
+        except OSError:
+            open_ = []
+        if not open_:
+            return True, "You have no open notes", True
+        return True, f"{len(open_)} note{'s' if len(open_) != 1 else ''}: " + "; ".join(open_[:6]), True
     if do == "reminders":
         return list_reminders(a, lang)
     if do == "none":
@@ -756,6 +812,22 @@ def execute(a, lang="en"):
         if now is not None and now != a["on"]:
             sh(QS + ["fx", "toggle", "lyrics"])
         return True, a["say"], False
+    if do == "screentool":
+        detach([os.path.join(HERE, "coil-screen"), a["tool"]])
+        return True, a["say"], False
+    if do == "radar":
+        sh(QS + ["panel", "toggle", "radar"])
+        time.sleep(2.5)                                   # the window fetches the forecast when it opens
+        r = sh(QS + ["radar", "summary"])
+        return bool(r and r.returncode == 0), (r.stdout.strip() if r else "") or "Opening the rain radar", True
+    if do == "freegames":
+        r = sh(QS + ["deals", "freeSummary"])
+        sh(QS + ["deals", "open", "free"])
+        return bool(r and r.returncode == 0), (r.stdout.strip() if r else "") or "Opening free games", True
+    if do == "patchnotes":
+        r = sh(QS + ["deals", "patchSummary", a.get("game", "")])
+        sh(QS + ["deals", "open", "patches"])
+        return bool(r and r.returncode == 0), (r.stdout.strip() if r else "") or "Opening patch notes", True
     if do == "deals":
         r = sh(QS + ["deals", "summary"])
         sh(QS + ["panel", "toggle", "deals"])
@@ -1077,6 +1149,9 @@ Actions (use only these; at most 4 steps):
 - {"do":"wallfresh","query":"<what the picture should show>"} (download a NEW wallpaper from Wallhaven and set it)
 - {"do":"wallstudio"} (open the grid of new wallpapers)
 - {"do":"lyrics","on":true|false} (karaoke lyrics of the playing song on the desktop)
+- {"do":"screentool","tool":"translate|grab|explain|color"} (the user selects part of the screen: translate it, copy its text, Claude explains it, or pick a colour)
+- {"do":"radar"} (rain radar + will it rain in the next hours)
+- {"do":"freegames"} (games free to keep right now) | {"do":"patchnotes","game":"<game or empty>"} (what changed in the last update)
 - {"do":"deals"} (Steam games on sale that are worth buying)
 - {"do":"usage"} (screen time today: how long at the PC, which apps, games)
 - {"do":"layout","name":"<saved layout>"} (arrange windows; saved layouts are listed below) | {"do":"layoutsave","name":"<name>"} (save the current workspace's windows)
@@ -1085,6 +1160,7 @@ Actions (use only these; at most 4 steps):
 - {"do":"timer","seconds":N,"label":"<e.g. 5 minutes>"}
 - {"do":"reminder","in_minutes":N,"text":"<what>"} or {"do":"reminder","at":"HH:MM","day":"today|tomorrow","text":"<what>"}
 - {"do":"reminders"} (list them)
+- {"do":"note","text":"<what to write down>"} (quick note) | {"do":"notes"} (read the open notes)
 - {"do":"url","url":"https://..."}                 open a website or a web search
 - {"do":"say","text":"<answer>"}                   just answer (short facts, jokes, small talk; 1-2 sentences)
 
@@ -1093,7 +1169,7 @@ Never invent actions. Tasks for Claude Code keep the user's meaning and wording.
 
 ALLOWED = {"app", "game", "song", "media", "nowplaying", "volume", "volstep", "mute", "workspace", "close", "lock",
            "nightlight", "dnd", "clearnotifs", "screenshot", "screenshot_claude", "claude", "panel", "wallpaper",
-           "bot", "time", "date", "timer", "url", "say", "briefing", "reminder", "reminders", "wallfresh", "wallstudio", "layout", "layoutsave", "usage", "lyrics", "deals"}
+           "bot", "time", "date", "timer", "url", "say", "briefing", "reminder", "reminders", "wallfresh", "wallstudio", "layout", "layoutsave", "usage", "lyrics", "deals", "screentool", "freegames", "patchnotes", "radar", "note", "notes"}
 
 
 def smart_plan(text, cfg, context=None):
