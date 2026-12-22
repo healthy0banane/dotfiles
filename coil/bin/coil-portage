@@ -28,7 +28,6 @@ import subprocess
 import sys
 import time
 
-SELF = os.path.realpath(__file__)
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "coil")
 JOB = os.path.join(STATE, "portage-job.json")
 LOG = os.path.join(STATE, "portage-job.log")
@@ -38,9 +37,9 @@ NEWS_DIR = REPO + "/metadata/news"
 NEWS_STATE = "/var/lib/gentoo/news/news-gentoo.unread"
 USE_FILE = "/etc/portage/package.use/zz-coil"
 
-ATOM_RE = re.compile(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+$")
-FLAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_@.-]*$")
-CFG_RE = re.compile(r"^/etc/(?:[^/\0]+/)*\._cfg\d{4}_[^/\0]+$")
+ATOM_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9+_.-]*/[A-Za-z0-9+_][A-Za-z0-9+_.-]*\Z")
+FLAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_@.-]*\Z")
+CFG_RE = re.compile(r"^/etc/(?:(?!\.\.?/)[^/\0]+/)*\._cfg\d{4}_[^/\0]+\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
 
 
@@ -289,6 +288,36 @@ def confirm(question):
         return False
 
 
+def use_cmd(atom, flag, state):
+    """Set FLAG for ATOM in package.use/zz-coil, then rebuild if installed. The new file is
+    worked out here, as you; root only runs tee and emerge. (sudo must never run this script:
+    it lives in your home, so anything that can edit your files could become root with it.)"""
+    folder = os.path.dirname(USE_FILE)
+    if os.path.exists(folder) and not os.path.isdir(folder):
+        die(folder + " is a file, not a folder: set the flag there by hand")
+    if os.path.exists(USE_FILE) and not os.access(USE_FILE, os.R_OK):
+        die("can't read " + USE_FILE)              # writing it now would lose what's in it
+    keep, flags = [], []
+    for line in read(USE_FILE).splitlines():
+        p = line.split()
+        if p and p[0] == atom:
+            flags += [f for f in p[1:] if f.lstrip("-") != flag]
+        else:
+            keep.append(line)
+    if state != "default":
+        flags.append(flag if state == "on" else "-" + flag)
+    if flags:
+        keep.append(" ".join([atom] + flags))
+    if not any(l.startswith("#") for l in keep):
+        keep.insert(0, "# written by Coil Settings (coil-portage) — one line per package")
+    script = 'sudo mkdir -p "${2%/*}" && printf "%s\\n" "$1" | sudo tee "$2" >/dev/null'
+    if sh(["qlist", "-Iq", atom]).strip():
+        script += ' && sudo emerge -av1 --newuse "$3"'
+    else:
+        script += ' && echo "Not installed: the flag applies when you install it."'
+    return ["sh", "-c", script, "sh", "\n".join(keep), USE_FILE, atom]
+
+
 def action_cmd(argv):
     """The command one action runs, as a list, or die."""
     a = argv[0] if argv else ""
@@ -306,7 +335,7 @@ def action_cmd(argv):
         return "Remove " + argv[1], ["sudo", "emerge", "-avc", argv[1]]
     if a == "use" and len(argv) == 4 and ATOM_RE.match(argv[1]) and FLAG_RE.match(argv[2]) \
             and argv[3] in ("on", "off", "default"):
-        return "USE %s %s for %s" % (argv[3], argv[2], argv[1]), ["sudo", SELF, "_use"] + argv[1:]
+        return "USE %s %s for %s" % (argv[3], argv[2], argv[1]), use_cmd(*argv[1:])
     if a in ("cfg-keep", "cfg-new") and len(argv) == 2 and CFG_RE.match(argv[1]) and os.path.exists(argv[1]):
         new = argv[1]
         target = re.sub(r"/\._cfg\d{4}_([^/]+)$", r"/\1", new)
@@ -361,36 +390,6 @@ def cmd_run(argv):
     pause()
 
 
-def cmd_use_root(atom, flag, state):
-    """As root: set FLAG for ATOM in package.use/zz-coil, then rebuild if installed."""
-    if os.geteuid() != 0:
-        die("needs root")
-    if not (ATOM_RE.match(atom) and FLAG_RE.match(flag) and state in ("on", "off", "default")):
-        die("bad arguments")
-    lines = read(USE_FILE).splitlines()
-    keep, flags = [], []
-    for line in lines:
-        p = line.split()
-        if p and p[0] == atom:
-            flags += [f for f in p[1:] if f.lstrip("-") != flag]
-        else:
-            keep.append(line)
-    if state != "default":
-        flags.append(flag if state == "on" else "-" + flag)
-    if flags:
-        keep.append(" ".join([atom] + flags))
-    if not any(l.startswith("#") for l in keep):
-        keep.insert(0, "# written by Coil Settings (coil-portage) — one line per package")
-    os.makedirs(os.path.dirname(USE_FILE), exist_ok=True)
-    with open(USE_FILE, "w") as f:
-        f.write("\n".join(keep) + "\n")
-    print("%s: %s → %s" % (USE_FILE, flag, state))
-    if subprocess.run(["qlist", "-Iq", atom], capture_output=True, text=True).stdout.strip():
-        print("\nRebuilding %s with the new flags…\n" % atom)
-        sys.exit(subprocess.run(["emerge", "-av1", "--newuse", atom]).returncode)
-    print("Not installed — the flag applies when you install it.")
-
-
 def main():
     a = sys.argv[1:]
     if not a or a[0] in ("-h", "--help"):
@@ -411,8 +410,6 @@ def main():
         cmd_job()
     elif c == "run":
         cmd_run(rest)
-    elif c == "_use" and len(rest) == 3:
-        cmd_use_root(*rest)
     else:
         die("usage: see coil-portage --help")
 

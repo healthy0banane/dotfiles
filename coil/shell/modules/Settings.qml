@@ -670,7 +670,7 @@ Overlay {
                             Txt { text: "licence " + (det.p.license || "?"); color: Theme.muted; font.pixelSize: 12 }
                             Txt { text: det.p.homepage || ""; color: Theme.info; font.pixelSize: 12
                                   MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                              onClicked: Quickshell.execDetached(["xdg-open", parent.text]) } }
+                                              onClicked: Safe.openUrl(parent.text) } }
                         }
                         RowLayout {
                             spacing: 8

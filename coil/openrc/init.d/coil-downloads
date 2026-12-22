@@ -5,6 +5,7 @@
 description="Coil download sorter (~/Downloads)"
 
 supervisor="supervise-daemon"
+no_new_privs="yes"
 command="${HOME}/.local/bin/coil-downloads"
 command_args="watch"
 respawn_delay=10

@@ -9,6 +9,14 @@ EnvironmentFile=-%t/coil/session.env
 ExecStart=%h/.local/bin/coil-downloads watch
 Restart=on-failure
 RestartSec=10
+# it only moves files and shows notifications: no root, no network, private files
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=coil.service

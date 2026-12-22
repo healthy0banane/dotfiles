@@ -34,6 +34,8 @@ def screen_size():
 
 
 def fetch(url):
+    if not url.startswith("https://"):
+        raise ValueError("not a https address: " + url)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read()
@@ -66,10 +68,14 @@ def search(query, page=1, sort="relevance"):
 
 
 def get(wid, name="wallhaven"):
+    if not re.fullmatch(r"[A-Za-z0-9]+", wid):
+        raise ValueError("bad wallpaper id: " + wid)
     x = json.loads(fetch(f"{API}/w/{urllib.parse.quote(wid)}"))["data"]
     if x.get("purity") != "sfw":
         raise SystemExit("not a SFW wallpaper")
-    ext = os.path.splitext(x["path"])[1] or ".jpg"
+    ext = os.path.splitext(x["path"])[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        ext = ".jpg"
     os.makedirs(DIR, exist_ok=True)
     dest = os.path.join(DIR, f"{slug(name)}-{wid}{ext}")
     if not os.path.exists(dest):

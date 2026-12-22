@@ -46,6 +46,7 @@ write_env() {
 	done
 	printf "QT_QPA_PLATFORM='wayland'\n" >> "$ENVFILE"
 	mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/coil"
+	chmod 700 "${XDG_STATE_HOME:-$HOME/.local/state}/coil"     # voice history, reminders, logs
 	# systemd user services also get the session env this way (portals, notify-send, …)
 	if [ "$MGR" = systemd ]; then
 		systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP \
@@ -91,7 +92,7 @@ case "$cmd" in
 	              c=$(for s in $(rc-status --crashed 2>/dev/null); do
 	                    pgrep -x "$s" >/dev/null || echo "$s"; done)
 	          fi
-	          [ -n "$c" ] && printf '\ncrashed system services:\n%s\n' "$c" ;;
+	          [ -n "$c" ] && printf '\ncrashed system services:\n%s\n' "$c" || true ;;
 	enable)   svc enable "$SVC" ;;
 	disable)  svc disable "$SVC" ;;
 	reload)   if [ "$MGR" = systemd ]; then touch "$HOME/.config/quickshell/coil/shell.qml"; else svc reload "$SVC"; fi ;;

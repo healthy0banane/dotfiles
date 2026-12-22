@@ -26,7 +26,7 @@ Singleton {
         if (!freeProc.running) { freeProc.command = [news, "free"].concat(fresh ? ["--fresh"] : []); freeProc.running = true; }
         if (!patchProc.running) { patchProc.command = [news, "patches"].concat(fresh ? ["--fresh"] : []); patchProc.running = true; }
     }
-    function openUrl(u) { Panels.close(); Quickshell.execDetached(["xdg-open", u]); }
+    function openUrl(u) { Panels.close(); Safe.openUrl(u); }
     Process {
         id: freeProc
         stdout: StdioCollector { onStreamFinished: { try { root.free = JSON.parse(text).items || []; root.announceNews(); } catch (e) {} } }
@@ -67,6 +67,7 @@ Singleton {
     }
     function open(d) {
         Panels.close();
+        if (!/^\d+$/.test(d.appid)) { Safe.openUrl(d.url); return; }
         // the Steam client's store page if Steam is there, the website otherwise
         Quickshell.execDetached(["sh", "-c", 'command -v steam >/dev/null && exec xdg-open "steam://store/$1" || exec xdg-open "$2"', "sh", d.appid, d.url]);
     }

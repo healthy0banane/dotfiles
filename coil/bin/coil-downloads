@@ -114,6 +114,9 @@ def candidates():
         # a browser's partial file next to it means it's still downloading
         if any(os.path.exists(p + s) for s in PARTIAL):
             continue
+        # Firefox keeps an empty file under the final name until the download is done
+        if os.path.getsize(p) == 0:
+            continue
         if now - os.path.getmtime(p) < SETTLE:
             continue
         out.append(p)
@@ -138,20 +141,20 @@ def free_name(folder, name):
 def sort(dry=False):
     moves = []
     files = candidates()
-    for p in files:
-        if is_open(p):
-            continue
-        cat = category(os.path.basename(p))
-        folder = os.path.join(DL, cat)
-        dest = free_name(folder, os.path.basename(p))
-        moves.append({"from": p, "to": dest, "cat": cat, "time": int(time.time())})
-        if not dry:
-            os.makedirs(folder, exist_ok=True)
-            shutil.move(p, dest)
-    if moves and not dry:
-        log = load(LOG, [])
-        log = (log + moves)[-300:]
-        save(LOG, log)
+    try:
+        for p in files:
+            if is_open(p):
+                continue
+            cat = category(os.path.basename(p))
+            folder = os.path.join(DL, cat)
+            dest = free_name(folder, os.path.basename(p))
+            if not dry:
+                os.makedirs(folder, exist_ok=True)
+                shutil.move(p, dest)
+            moves.append({"from": p, "to": dest, "cat": cat, "time": int(time.time())})
+    finally:                              # one failed move must not lose the undo of the others
+        if moves and not dry:
+            save(LOG, (load(LOG, []) + moves)[-300:])
     return moves
 
 
@@ -216,7 +219,7 @@ def trash(paths):
         if not inside_downloads(p):
             refused.append(p)
             continue
-        if subprocess.run(["gio", "trash", p]).returncode == 0:
+        if subprocess.run(["gio", "trash", "--", p]).returncode == 0:
             done.append(p)
     return done, refused
 

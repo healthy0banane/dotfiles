@@ -40,9 +40,18 @@ Scope {
         if (!pam.start()) { phase = "wrong"; buffer = ""; }
     }
 
+    // hyprlock's PAM file, or login (what it includes) when hyprlock isn't installed:
+    // PAM refuses every password for a service it has no file for
+    property string pamConfig: "hyprlock"
+    Process {
+        running: true
+        command: ["test", "-e", "/etc/pam.d/hyprlock"]
+        onExited: (code) => { if (code !== 0) root.pamConfig = "login"; }
+    }
+
     PamContext {
         id: pam
-        config: "hyprlock"
+        config: root.pamConfig
         onPamMessage: if (responseRequired) respond(root.buffer)
         onCompleted: (result) => {
             root.buffer = "";

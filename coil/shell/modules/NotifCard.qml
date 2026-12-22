@@ -55,7 +55,7 @@ Rectangle {
             Txt {
                 Layout.fillWidth: true
                 visible: text !== ""
-                text: root.notif ? root.notif.body : ""
+                text: root.notif ? Safe.notif(root.notif.body) : ""
                 color: Theme.subtext
                 wrapMode: Text.Wrap
                 maximumLineCount: 4

@@ -32,6 +32,10 @@ if [ "$DISTRO" = arch ]; then
 	need() { command -v "$1" >/dev/null 2>&1 || missing="$missing $2"; }
 	need quickshell   quickshell
 	need hyprsunset   hyprsunset
+	need hyprlock     hyprlock
+	need hypridle     hypridle
+	need jq           jq
+	need rsvg-convert librsvg
 	need nmcli        networkmanager
 	need pkexec       polkit
 	need kitty        kitty
@@ -76,6 +80,9 @@ elif [ "$DISTRO" = gentoo ]; then
 	need() { command -v "$1" >/dev/null 2>&1 || missing="$missing $2"; }
 	need quickshell  gui-apps/quickshell      # ::guru
 	need hyprsunset  gui-apps/hyprsunset      # ::guru / ::hyproverlay
+	need hyprlock    gui-apps/hyprlock
+	need hypridle    gui-apps/hypridle
+	need jq          app-misc/jq
 	need nmcli       net-misc/networkmanager
 	need pkexec      sys-auth/polkit
 	need loginctl    sys-auth/elogind
@@ -91,9 +98,13 @@ fi
 # ── files ───────────────────────────────────────────────────
 mkdir -p "$CFG/quickshell" "$BIN" "$CFG/hypr" \
          "${XDG_STATE_HOME:-$HOME/.local/state}/coil"
+chmod 700 "${XDG_STATE_HOME:-$HOME/.local/state}/coil"       # voice history, reminders, logs
 
 link() { # src dst
-	if [ -e "$2" ] && [ ! -L "$2" ]; then mv "$2" "$2.pre-coil"; warn "backed up $2 -> $2.pre-coil"; fi
+	if [ -e "$2" ] && [ ! -L "$2" ]; then
+		bak="$2.pre-coil"; [ ! -e "$bak" ] || bak="$bak.$(date +%Y%m%d%H%M%S)"     # keep an earlier backup
+		mv "$2" "$bak"; warn "backed up $2 -> $bak"
+	fi
 	ln -sfn "$1" "$2"; say "linked $2"
 }
 link "$HERE/shell"                        "$CFG/quickshell/coil"
