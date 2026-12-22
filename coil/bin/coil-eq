@@ -19,7 +19,8 @@ FREQS="32 64 125 250 500 1000 2000 4000 8000 16000"
 
 die() { printf 'coil-eq: %s\n' "$*" >&2; exit 1; }
 
-running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+# alive, and still our equalizer (pid numbers get reused)
+running() { [ -f "$PIDF" ] && tr '\0' ' ' < "/proc/$(cat "$PIDF")/cmdline" 2>/dev/null | grep -qF "$CONF"; }
 
 # id of an Audio/Sink node by node.name
 sink_id() {
@@ -104,8 +105,14 @@ set_gains() {
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
 case "$cmd" in
 	start)
-		if running; then [ $# -gt 0 ] && set_gains "$@"; exit 0; fi
-		hw="$(default_sink_name)"
+		if running; then
+			if [ -n "$(sink_id "$NAME")" ]; then [ $# -gt 0 ] && set_gains "$@"; exit 0; fi
+			# left over from an earlier login, its sound server is gone
+			kill "$(cat "$PIDF")" 2>/dev/null || true
+		fi
+		# at login the sound server may still be starting: give it up to 10 s
+		hw=""; n=0
+		while [ -z "$hw" ] && [ $n -lt 50 ]; do hw="$(default_sink_name)"; [ -n "$hw" ] || sleep 0.2; n=$((n + 1)); done
 		if [ -z "$hw" ] || [ "$hw" = "$NAME" ]; then hw="$(cat "$PREVF" 2>/dev/null || true)"; fi
 		[ -n "$hw" ] || die "no output device found"
 		write_conf "$hw"

@@ -382,7 +382,9 @@ hl.bind(mainMod .. " + ALT + V", hl.dsp.exec_cmd("kitty --title cava cava"), { d
 
 -- ===== autostart (runs once Hyprland is fully started) =====
 hl.on("hyprland.start", function ()
-  hl.exec_cmd("pgrep -x pipewire || gentoo-pipewire-launcher")
+  -- coil's equalizer is a "pipewire" process too and can outlive a logout: end it, and only
+  -- count a pipewire without arguments as the sound server (else login has no sound)
+  hl.exec_cmd("pkill -f '[p]ipewire -c .*/coil/eq.conf'; pgrep -fx '(/usr/bin/)?pipewire' || gentoo-pipewire-launcher")
   -- locks after 15 idle minutes and before every suspend (hypridle.conf)
   hl.exec_cmd("command -v hypridle >/dev/null && { pgrep -x hypridle || hypridle; }")
   -- Coil shell (bar, notifications, wallpaper); falls back to the old setup
