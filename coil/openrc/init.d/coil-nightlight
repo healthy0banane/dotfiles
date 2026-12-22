@@ -5,6 +5,7 @@
 description="Coil night light (hyprsunset)"
 
 supervisor="supervise-daemon"
+no_new_privs="yes"
 command="/usr/bin/hyprsunset"
 command_args="-t ${COIL_NIGHT_TEMP:-4200}"
 respawn_delay=2

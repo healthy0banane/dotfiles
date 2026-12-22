@@ -375,17 +375,21 @@ hl.window_rule({
 -- ===== rice app shortcuts (Super + Alt + key) =====
 hl.bind(mainMod .. " + ALT + F", hl.dsp.exec_cmd("kitty --hold fastfetch"), { description = "Rice: fastfetch" })
 hl.bind(mainMod .. " + ALT + B", hl.dsp.exec_cmd("kitty btop"), { description = "Rice: btop" })
-hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("kitty /home/healthy/.local/bin/cmatrix-auto"), { description = "Rice: cmatrix" })
+hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("kitty $HOME/.local/bin/cmatrix-auto"), { description = "Rice: cmatrix" })
 hl.bind(mainMod .. " + ALT + C", hl.dsp.exec_cmd("kitty tty-clock -c -s -C 7"), { description = "Rice: tty-clock" })
-hl.bind(mainMod .. " + ALT + A", hl.dsp.exec_cmd("/home/healthy/.local/bin/rice-all"), { description = "Rice: rice-all" })
+hl.bind(mainMod .. " + ALT + A", hl.dsp.exec_cmd("$HOME/.local/bin/rice-all"), { description = "Rice: rice-all" })
 hl.bind(mainMod .. " + ALT + V", hl.dsp.exec_cmd("kitty --title cava cava"), { description = "Rice: cava visualizer" })
 
 -- ===== autostart (runs once Hyprland is fully started) =====
 hl.on("hyprland.start", function ()
-  hl.exec_cmd("pgrep -x pipewire || gentoo-pipewire-launcher")
+  -- coil's equalizer is a "pipewire" process too and can outlive a logout: end it, and only
+  -- count a pipewire without arguments as the sound server (else login has no sound)
+  hl.exec_cmd("pkill -f '[p]ipewire -c .*/coil/eq.conf'; pgrep -fx '(/usr/bin/)?pipewire' || gentoo-pipewire-launcher")
+  -- locks after 15 idle minutes and before every suspend (hypridle.conf)
+  hl.exec_cmd("command -v hypridle >/dev/null && { pgrep -x hypridle || hypridle; }")
   -- Coil shell (bar, notifications, wallpaper); falls back to the old setup
   -- if quickshell isn't installed yet
-  hl.exec_cmd("command -v quickshell >/dev/null && $HOME/.local/bin/coild start || { mako & waybar & swaybg -i /home/healthy/Pictures/Wallpapers/gentoo_wallpaper.png -m fill & }")
+  hl.exec_cmd("command -v quickshell >/dev/null && $HOME/.local/bin/coild start || { mako & waybar & swaybg -i $HOME/Pictures/Wallpapers/gentoo_wallpaper.png -m fill & }")
 end)
 
 -- stop HDR switch on fullscreen (black screen + grey colours)
@@ -403,7 +407,7 @@ hl.config({
 })
 
 -- Claude Code in a terminal, started in ~/dotfiles
-hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("kitty --directory /home/healthy/dotfiles /home/healthy/.local/bin/claude"), { description = "Apps: Claude Code" })
+hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("kitty --directory $HOME/dotfiles $HOME/.local/bin/claude"), { description = "Apps: Claude Code" })
 
 -- BEGIN soundcloud-app
 -- SoundCloud as a Brave app window (~/.local/bin/soundcloud).

@@ -3,10 +3,13 @@
 # down to a whisper or back up to full. Used by Coil's crossfade (Fx.qml).
 # Only the browser's own stream changes; the system volume is untouched.
 set -eu
-dir="${XDG_RUNTIME_DIR:-/tmp}/coil"; mkdir -p "$dir"
+dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR unset}/coil"; mkdir -p "$dir"
 # one fade at a time: a new one cancels the old
-[ -f "$dir/fade.pid" ] && kill "$(cat "$dir/fade.pid")" 2>/dev/null || true
+old="$(cat "$dir/fade.pid" 2>/dev/null || true)"
+# (only if that pid still is a coil-fade: numbers get reused)
+if [ -n "$old" ] && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q coil-fade; then kill "$old" 2>/dev/null || true; fi
 echo $$ > "$dir/fade.pid"
+trap '[ "$(cat "$dir/fade.pid" 2>/dev/null)" != $$ ] || rm -f "$dir/fade.pid"' EXIT
 
 ids="$(pw-dump 2>/dev/null | jq -r '.[] | select(.info.props."media.class" == "Stream/Output/Audio")
     | select(((.info.props."application.name" // "") + " " + (.info.props."application.process.binary" // "")) | test("brave|chrom"; "i"))
@@ -27,4 +30,3 @@ while [ $i -le $steps ]; do
 	sleep "$pause"
 	i=$((i + 1))
 done
-rm -f "$dir/fade.pid"

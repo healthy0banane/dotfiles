@@ -223,9 +223,11 @@ def running():
         pid = s.get("pid")
         if pid:
             try:
-                os.kill(pid, 0)
-                keys.add(key)
-            except (ProcessLookupError, PermissionError):
+                # still a coil-games launcher? after a crash or reboot the number belongs to something else
+                with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+                    if b"coil-games" in f.read():
+                        keys.add(key)
+            except (OSError, ValueError):
                 pass
     return sorted(keys)
 

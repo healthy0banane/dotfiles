@@ -27,6 +27,9 @@ def run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
 
+NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@:-]*")      # a service name, never an option
+
+
 def user(action, name):
     if SYSTEMD:
         if action == "status":
@@ -107,6 +110,8 @@ def openrc_list():
 
 def main():
     a = sys.argv[1:]
+    if len(a) > 1 and not NAME_RE.fullmatch(a[-1]):
+        sys.exit("coil-svc: bad service name: " + a[-1])
     if a[:1] == ["list"]:
         print(json.dumps(systemd_list() if SYSTEMD else openrc_list()))
     elif a[:1] == ["manager"]:

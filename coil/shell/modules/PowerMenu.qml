@@ -3,7 +3,8 @@ import Quickshell
 import qs.services
 import qs.components
 
-// Session menu. Uses loginctl (elogind) — no systemd anywhere.
+// Session menu: systemctl on systemd, loginctl (elogind) on OpenRC — systemd's own
+// loginctl has no suspend / reboot / poweroff.
 Overlay {
     id: root
     panel: "power"
@@ -17,10 +18,15 @@ Overlay {
     readonly property var actions: [
         { id: "lock",     glyph: "⚿", label: "Lock",     cmd: ["sh", "-c", "quickshell -c coil ipc call lock lock || hyprlock"] },
         { id: "logout",   glyph: "⇥", label: "Logout",   cmd: null },
-        { id: "suspend",  glyph: "☾", label: "Suspend",  cmd: ["loginctl", "suspend"] },
-        { id: "reboot",   glyph: "↻", label: "Reboot",   cmd: ["loginctl", "reboot"] },
-        { id: "poweroff", glyph: "⏻", label: "Shutdown", cmd: ["loginctl", "poweroff"] },
+        { id: "suspend",  glyph: "☾", label: "Suspend",  cmd: power("suspend", "quickshell -c coil ipc call lock lock || pidof hyprlock >/dev/null || { hyprlock & }; sleep 1; ") },
+        { id: "reboot",   glyph: "↻", label: "Reboot",   cmd: power("reboot") },
+        { id: "poweroff", glyph: "⏻", label: "Shutdown", cmd: power("poweroff") },
     ]
+
+    // `before` runs first (suspend locks, so waking the PC asks for the password)
+    function power(verb, before) {
+        return ["sh", "-c", (before || "") + "if [ -d /run/systemd/system ]; then exec systemctl " + verb + "; else exec loginctl " + verb + "; fi"];
+    }
 
     onShownChanged: if (shown) { armed = ""; sel = 0; }
 

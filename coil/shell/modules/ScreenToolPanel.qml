@@ -134,7 +134,7 @@ Overlay {
                     width: parent.width
                     wrapMode: Text.WordWrap
                     textFormat: Text.MarkdownText
-                    text: root.r.text || ""
+                    text: Safe.markdown(root.r.text)
                     font.pixelSize: 14
                     lineHeight: 1.2
                 }

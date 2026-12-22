@@ -68,6 +68,8 @@ def get(path, params=None, tries=3):
 
 
 def download(url, dest):
+    if not url.startswith("https://"):
+        raise RuntimeError("not a https address: " + url)
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
         return dest
     os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -193,6 +195,8 @@ def md_series(uuid, lang):
 
 
 def md_pages(chid):
+    if not re.fullmatch(r"[0-9a-f-]{36}", chid):          # becomes a folder name
+        raise RuntimeError("bad chapter id: " + chid)
     folder = os.path.join(CACHE, "md", chid)
     done = os.path.join(folder, ".complete")
     if os.path.exists(done):
@@ -325,8 +329,9 @@ def local_cover(series_path, first):
         else:
             entries = list_archive(first)
             if entries:
+                # bsdtar takes a pattern: escape names like "[Group] ch1/001.jpg"
                 with open(tmp, "wb") as f:
-                    subprocess.run(["bsdtar", "-xOf", first, entries[0]], stdout=f, check=True)
+                    subprocess.run(["bsdtar", "-xOf", first, "--", re.sub(r"([\\*?\[\]])", r"\\\1", entries[0])], stdout=f, check=True)
                 src = tmp
         if src:
             subprocess.run(["magick", src, "-thumbnail", "300x450^", "-gravity", "center", "-extent", "300x450", dest],

@@ -10,7 +10,7 @@
 # Saves to ~/Videos/coil/ (rec-DATE.mp4 and rec-DATE.gif, 15 fps, ≤ 960 px wide).
 set -u
 OUT="${COIL_RECORDINGS:-$HOME/Videos/coil}"
-RUN="${XDG_RUNTIME_DIR:-/tmp}/coil"; mkdir -p "$RUN" "$OUT"
+RUN="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR unset}/coil"; mkdir -p "$RUN" "$OUT"
 PID="$RUN/record.pid"
 
 case "${1:-}" in

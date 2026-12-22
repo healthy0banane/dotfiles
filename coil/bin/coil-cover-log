@@ -9,17 +9,28 @@ DIR="${COIL_WALLPAPERS:-$HOME/Pictures/Wallpapers}"
 OUT="$DIR/coil-history.jpg"
 mkdir -p "$COVERS" "$DIR"
 
+# the ImageMagick format of a picture, plain bitmaps only: these come from any website, and
+# ImageMagick would otherwise also run its SVG / MVG / PostScript … decoders on them
+bitmap() {
+	case "$(file -b --mime-type "$1")" in
+		image/jpeg) echo jpeg ;; image/png) echo png ;; image/webp) echo webp ;; image/gif) echo gif ;;
+		image/avif) echo avif ;; image/heic|image/heif) echo heic ;; image/bmp|image/x-ms-bmp) echo bmp ;;
+		image/tiff) echo tiff ;; *) return 1 ;;
+	esac
+}
+
 if [ "${1:-}" != "--rebuild" ]; then
 	url="${1:?usage: coil-cover-log URL | --rebuild}"
 	tmp="$(mktemp "$COVERS/.part.XXXXXX")"
 	case "$url" in
-		https://*|http://*) curl -sfL -m 20 -o "$tmp" "$url" || { rm -f "$tmp"; exit 0; } ;;
+		https://*|http://*) curl -sfL -m 20 --proto '=https,http' --max-filesize 20000000 -o "$tmp" --url "$url" || { rm -f "$tmp"; exit 0; } ;;
 		file://*) cp "${url#file://}" "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; } ;;   # browsers hand out temp files
 		*) rm -f "$tmp"; exit 0 ;;
 	esac
 	f="$COVERS/$(sha1sum < "$tmp" | cut -c1-16).jpg"
 	if [ -s "$f" ]; then touch "$f"; rm -f "$tmp"; exit 0; fi     # seen before: just bump it
-	magick "$tmp[0]" -resize 240x240^ -gravity center -extent 240x240 -quality 90 "$f" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+	fmt="$(bitmap "$tmp")" || { rm -f "$tmp"; exit 0; }
+	magick "$fmt:${tmp}[0]" -resize 240x240^ -gravity center -extent 240x240 -quality 90 "$f" 2>/dev/null || { rm -f "$tmp"; exit 0; }
 	rm -f "$tmp"
 fi
 

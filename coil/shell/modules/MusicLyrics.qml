@@ -121,6 +121,7 @@ FloatingWindow {
                 height: txt.implicitHeight + 8
 
                 Text {
+                    textFormat: Text.PlainText
                     id: txt
                     width: parent.width - 16
                     anchors.centerIn: parent

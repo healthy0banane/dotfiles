@@ -52,17 +52,28 @@ link() { # src dst
 	ln -sfn "$1" "$2"; say "linked $2"
 }
 
+# .desktop files need absolute paths: linked when the repo's fit, else written with your home
+desktop() { # src dst
+	if [ "$HOME" = /home/healthy ]; then link "$1" "$2"; return; fi
+	sed "s|/home/healthy/|$HOME/|" "$1" > "$2.tmp" && mv -f "$2.tmp" "$2"; say "wrote  $2"
+}
+
 # ── Hyprland ────────────────────────────────────────────────
 command -v Hyprland >/dev/null 2>&1 || command -v hyprland >/dev/null 2>&1 \
 	|| warn "Hyprland not found — install it (Gentoo: gui-wm/hyprland · Arch: hyprland)"
 mkdir -p "$CFG/hypr"
 link "$HERE/hypr/hyprland.lua" "$CFG/hypr/hyprland.lua"
+# auto-lock; your own hypridle.conf stays if you have one
+if [ -L "$CFG/hypr/hypridle.conf" ] || [ ! -e "$CFG/hypr/hypridle.conf" ]; then
+	link "$HERE/hypr/hypridle.conf" "$CFG/hypr/hypridle.conf"
+fi
+command -v hypridle >/dev/null 2>&1 || warn "hypridle not found — the screen won't lock by itself (Gentoo: gui-apps/hypridle · Arch: hypridle)"
 
 # ── SoundCloud app (Brave --app) + cava ─────────────────────
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/icons/hicolor/scalable/apps" "$CFG/cava"
 link "$HERE/apps/soundcloud/soundcloud"         "$HOME/.local/bin/soundcloud"
-link "$HERE/apps/soundcloud/soundcloud.desktop" "$DATA/applications/soundcloud.desktop"
+desktop "$HERE/apps/soundcloud/soundcloud.desktop" "$DATA/applications/soundcloud.desktop"
 link "$HERE/apps/soundcloud/soundcloud.svg"     "$DATA/icons/hicolor/scalable/apps/soundcloud.svg"
 # cava/config is a template: Coil writes ~/.config/cava/config from it with the
 # wallpaper's colours (coil-cava-theme). Without Coil, use the template as is.
@@ -72,7 +83,7 @@ if [ -L "$CFG/cava/config" ] || [ ! -e "$CFG/cava/config" ]; then
 fi
 link "$HERE/apps/coil-disk/coil-disk.desktop"   "$DATA/applications/coil-disk.desktop"
 link "$HERE/apps/claude/claude-app"              "$HOME/.local/bin/claude-app"
-link "$HERE/apps/claude/claude-app.desktop"      "$DATA/applications/claude-app.desktop"
+desktop "$HERE/apps/claude/claude-app.desktop"      "$DATA/applications/claude-app.desktop"
 link "$HERE/apps/claude/claude-app.svg"          "$DATA/icons/hicolor/scalable/apps/claude-app.svg"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" || true

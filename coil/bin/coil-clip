@@ -15,6 +15,9 @@ DIR="${XDG_DATA_HOME:-$HOME/.local/share}/coil/clips"
 MAX=80
 mkdir -p "$DIR"; chmod 700 "$DIR"
 
+# only files directly in $DIR ("$DIR/../x" would match "$DIR"/* too)
+is_clip() { n="${1#"$DIR"/}"; case "$n" in "$1"|""|*/*) return 1 ;; esac; }
+
 case "${1:-}" in
 watch)
 	exec wl-paste --watch "$0" store ;;
@@ -57,11 +60,12 @@ print(json.dumps(out))
 ' "$DIR" ;;
 copy)
 	f="${2:?usage: coil-clip copy FILE}"
-	case "$f" in "$DIR"/*) ;; *) echo "not a clip: $f" >&2; exit 2 ;; esac
+	is_clip "$f" || { echo "not a clip: $f" >&2; exit 2; }
 	case "$f" in *.png) wl-copy --type image/png < "$f" ;; *) wl-copy < "$f" ;; esac ;;
 delete)
 	f="${2:?usage: coil-clip delete FILE}"
-	case "$f" in "$DIR"/*) rm -f "$f" ;; *) exit 2 ;; esac ;;
+	is_clip "$f" || { echo "not a clip: $f" >&2; exit 2; }
+	rm -f "$f" ;;
 clear)
 	rm -f "$DIR"/* ;;
 *)

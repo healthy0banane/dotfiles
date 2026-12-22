@@ -91,7 +91,7 @@ Singleton {
     function readAt(s, ci, pg) {
         if (!s || !s.chapters || ci < 0 || ci >= s.chapters.length) return;
         const c = s.chapters[ci];
-        if (c.external) { Quickshell.execDetached(["xdg-open", c.external]); return; }
+        if (c.external) { Safe.openUrl(c.external); return; }
         Panels.close();
         series = s;
         chapterIndex = ci;

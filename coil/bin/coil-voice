@@ -53,7 +53,7 @@ ROUTINES = os.path.join(STATE_DIR, "routines.json")
 
 def notes_file():
     return os.path.expanduser(settings().get("notes") or "~/Notes/Quick notes.md")
-RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/coil-{os.getuid()}", "coil")
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "coil")
 SOCK = os.path.join(RUN, "voice.sock")
 STATUS = os.path.join(RUN, "voice-state.json")
 VOSK_MODELS = {
@@ -761,13 +761,13 @@ def detach(cmd):
 
 
 def notify(title, body="", icon="audio-input-microphone"):
-    detach(["notify-send", "-a", "Voice", "-i", icon, title, body])
+    detach(["notify-send", "-a", "Voice", "-i", icon, "--", title, body])
 
 
 def speak(text, lang):
     if not text or not shutil.which("espeak-ng"):
         return
-    detach(["espeak-ng", "-v", "de" if lang == "de" else "en-us+f3", "-s", "165", text])
+    detach(["espeak-ng", "-v", "de" if lang == "de" else "en-us+f3", "-s", "165", "--", text])
 
 
 def take_screenshot():
@@ -935,7 +935,7 @@ def execute(a, lang="en"):
         path = take_screenshot()
         if not path:
             return False, "Screenshot failed", False
-        detach(["sh", "-c", f"wl-copy < '{path}'"])
+        detach(["sh", "-c", 'wl-copy < "$1"', "sh", path])
         notify("Screenshot saved", path.replace(HOME, "~"), "camera-photo")
         return True, a["say"], False
     if do == "screenshot_claude":
@@ -1063,7 +1063,8 @@ def save_json(path, data):
 def when_text(due):
     d = time.localtime(due)
     today = time.localtime()
-    day = "" if d.tm_yday == today.tm_yday else "tomorrow " if d.tm_yday == (today.tm_yday % 366) + 1 else time.strftime("%a %-d %b ", d)
+    tomorrow = time.localtime(time.mktime((today.tm_year, today.tm_mon, today.tm_mday + 1, 12, 0, 0, 0, 0, -1)))
+    day = "" if d[:3] == today[:3] else "tomorrow " if d[:3] == tomorrow[:3] else time.strftime("%a %-d %b ", d)
     return day + time.strftime("%H:%M", d)
 
 
@@ -1149,7 +1150,7 @@ def fire_due_reminders(lang, speak_on):
         late = now - r["due"]
         timer = r.get("kind") == "timer"
         title = ("Timer done" if timer else "Reminder") + (f" (missed, {int(late // 60)} min late)" if late > 300 else "")
-        detach(["notify-send", "-a", "Voice", "-u", "critical", "-i", "alarm-symbolic", title, r["text"]])
+        detach(["notify-send", "-a", "Voice", "-u", "critical", "-i", "alarm-symbolic", "--", title, r["text"]])
         if os.path.exists(SOUND_DONE):
             detach(["paplay", SOUND_DONE])
         if speak_on and late < 3600:
@@ -1436,8 +1437,12 @@ def run_plan(plan, lang):
     """Run the steps in order → (ok, reply, speak?)."""
     replies, ok_all, speak_it = [], True, False
     for st in plan["steps"]:
-        a = step_to_action(st)
-        ok, reply, say = execute(a, lang)
+        try:
+            a = step_to_action(st)
+            ok, reply, say = execute(a, lang)
+        except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.SubprocessError) as e:
+            print("plan step failed:", st, repr(e), file=sys.stderr)       # Claude left out or mixed up a field
+            a, ok, reply, say = st, False, "I couldn't do that", False
         ok_all &= ok
         speak_it |= say
         if not ok or a["do"] == "say":

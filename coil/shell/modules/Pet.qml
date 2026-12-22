@@ -209,6 +209,7 @@ Scope {
                     Repeater {
                         model: pet.mood === "sleep" ? 3 : 0
                         Text {
+                            textFormat: Text.PlainText
                             required property int index
                             readonly property real t: ((pet.frame / 45 + index / 3) % 1)
                             text: "z"
@@ -231,6 +232,7 @@ Scope {
                         Repeater {
                             model: 4
                             Text {
+                                textFormat: Text.PlainText
                                 required property int index
                                 visible: hearts.t < 1
                                 text: "♥"

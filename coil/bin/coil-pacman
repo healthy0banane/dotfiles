@@ -42,8 +42,8 @@ NEWS_READ = os.path.join(STATE, "archnews-read.json")
 NEWS_URL = "https://archlinux.org/feeds/news/"
 CHECKUP_DB = os.environ.get("CHECKUPDATES_DB") or os.path.join(os.environ.get("TMPDIR") or "/tmp", f"checkup-db-{os.getuid()}")
 
-ATOM_RE = re.compile(r"^[A-Za-z0-9+_.-]+/[A-Za-z0-9+_.@-]+$")
-CFG_RE = re.compile(r"^/etc/(?:[^/\0]+/)*[^/\0]+\.pacnew$")
+ATOM_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9+_.-]*/[A-Za-z0-9+_@][A-Za-z0-9+_.@-]*\Z")
+CFG_RE = re.compile(r"^/etc/(?:(?!\.\.?/)[^/\0]+/)*[^/\0]+\.pacnew\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
 
 
@@ -313,7 +313,8 @@ def action_cmd(argv):
     a = argv[0] if argv else ""
     h = aur_helper()
     if a == "sync":
-        return "Check for updates", ["checkupdates"] if shutil.which("checkupdates") else ["sudo", "pacman", "-Sy"]
+        return "Check for updates", ["checkupdates"] if shutil.which("checkupdates") else \
+            ["sh", "-c", "echo 'checkupdates is missing: install pacman-contrib first (a bare pacman -Sy risks a partial upgrade)'; exit 1"]
     if a == "world":
         return "Update everything", [h, "-Syu"] if h else ["sudo", "pacman", "-Syu"]
     if a == "depclean":

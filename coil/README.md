@@ -53,7 +53,7 @@ from ilyamiro's Serpantinum, but uses its own design and code.
   - reading needs no privileges; every change opens kitty with the exact command and `sudo` asks for your password there (`bin/coil-portage`). Output is logged to `~/.local/state/coil/portage-job.log`, so progress shows even though `/var/log/emerge.log` is root-only
 - **Notifications**: built-in daemon that replaces mako
 - **Wallpaper**: drawn by Coil itself with a crossfade. Pick one with `SUPER+W`; it reads `~/Pictures/Wallpapers`
-- **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind). Reboot and shutdown need a second press to confirm
+- **Power menu** (`SUPER+Esc`): actions go through `loginctl` (elogind) or `systemctl` (systemd). Suspend locks the screen first. Reboot and shutdown need a second press to confirm
 - **Volume OSD**
 - **Shortcut sheet** (`SUPER+/` or `SUPER+F1`): live from Hyprland. A category sidebar follows the section you're scrolled to, keys for the same action merge into one row, and you can type to search. A keyboard map lights up a shortcut's keys when you hover it; click a key to list only the shortcuts that use it
 - **Music** (SoundCloud or any MPRIS player):
@@ -74,6 +74,7 @@ from ilyamiro's Serpantinum, but uses its own design and code.
   - **window flash**: new windows pop in with an accent-coloured border flash
   - **desktop pet**: Coily, a small pixel blob, lives on the top edge of your focused window. It wanders, hops over when you switch windows, dances to the music, watches your mouse, falls asleep after a while, and shows hearts when you click it
   - **login intro**: once per session, a coil spiral draws itself and "coil" pops in, then it fades out and the bar slides in. Replay it with `quickshell -c coil ipc call intro play`
+- **Auto-lock**: with `hypridle` installed the screen locks after 15 idle minutes and before every suspend (`hypr/hypridle.conf`)
 - **Lock screen** (`SUPER+L`): blurred wallpaper, the spinning disc, the current lyric line, and media controls. It unlocks through PAM. `quickshell -c coil ipc call lock preview` shows it in a window. If the shell ever crashes while locked, switch to a TTY (`Ctrl+Alt+F2`), log in, run `WAYLAND_DISPLAY=wayland-1 hyprlock`, then switch back to the desktop's TTY
 
 ## Install
